@@ -100,3 +100,7 @@ docs/         release notes, privacy policy, Microsoft Store guide
 ```
 
 Publishing to the Microsoft Store: see [docs/STORE-SUBMISSION.md](docs/STORE-SUBMISSION.md).
+
+## License
+
+[MIT](LICENSE)
