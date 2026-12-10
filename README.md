@@ -1,96 +1,102 @@
-# Key Vault
+# Secret Vault
 
-A small Windows app that keeps API keys and passwords on your own PC, encrypted. No account, no server, no network access.
+Keep your passwords and API keys on your own PC, encrypted. No account, no server, no network access.
 
-- Add, edit, delete and search entries (name, type, user name, secret, notes)
-- Secrets are hidden until you press **Show**
-- **Copy secret** keeps the value out of clipboard history (Win+V) and clears it after 30 seconds
-- Optional **Windows Hello** prompt on start
-- Password-protected **backup and restore**, also to another PC
-- **Export .env** for developers (unencrypted, with a warning)
+[**Download the latest version**](https://github.com/dn-lx/secret-vault/releases/latest) · Windows 10 and 11
 
-Runs on Windows 10 (1809 or later) and Windows 11. Nothing else to install.
+![Passwords area](docs/screenshots/passwords.png)
+
+![Secrets area, dark theme](docs/screenshots/dark.png)
+
+## Features
+
+- **Two areas.** *Passwords* for logins, *Secrets* for API keys, tokens and connection strings
+- **Hidden by default.** Press the eye to show a value
+- **Safe copy.** Copied secrets are cleared from the clipboard after 30 seconds and kept out of clipboard history (Win+V) and cloud clipboard
+- **Password generator** (8–64 characters)
+- **Encrypted backup and restore**, also to another PC
+- **`.env` export** of your secrets, for development
+- **Windows Hello lock** (optional): face, fingerprint or PIN on start and after 10 minutes without use
+- Search, keyboard shortcuts, light and dark theme
 
 ## Install
 
-There is no installer to run. The app is one small file.
+1. Download `SecretVault-<version>-setup.exe` from [Releases](https://github.com/dn-lx/secret-vault/releases/latest).
+2. Run it. It installs for your user only; no administrator rights needed.
+3. Start **Secret Vault** from the Start menu.
 
-1. Take `dist\KeyVault-1.0.0-portable.zip` (or just `dist\KeyVault.exe`).
-2. Extract it to any folder you like.
-3. Double-click `KeyVault.exe`. Right-click it → **Pin to Start** if you want.
+Prefer not to install? Take the `portable.zip`, extract it and run `secret-vault.exe`.
 
-To uninstall, delete the exe. To also delete your data, delete the folder `%APPDATA%\KeyVault`.
+**Windows will warn you.** The app is not code-signed, so SmartScreen says "Windows protected your PC": click **More info → Run anyway**. PCs with *Smart App Control* turned on may block unsigned apps completely.
 
-## Share it with testers
+To uninstall, use Windows Settings → Apps. Your data stays in `%APPDATA%\SecretVault`; delete that folder to remove it too.
 
-Send them `dist\KeyVault-1.0.0-portable.zip`. It includes a short "READ ME FIRST" file.
+## Shortcuts
 
-**They will see a Windows SmartScreen warning** ("Windows protected your PC") because the app is not code-signed. They have to click **More info → Run anyway**. On some Windows 11 PCs with **Smart App Control** turned on, an unsigned app is blocked with no "Run anyway" button, and some antivirus tools are suspicious of new unsigned files. Publishing through the Microsoft Store avoids this, because Microsoft signs the package. See [docs/STORE-SUBMISSION.md](docs/STORE-SUBMISSION.md).
-
-## Use
-
-| Do this | How |
+| Keys | Action |
 |---|---|
-| Add an entry | **New entry** (Ctrl+N), fill in, **Save** (Ctrl+S) |
-| Find an entry | Type in the search box (Ctrl+F). Searches name, user name and notes, not secrets |
-| Use a secret | Select it, **Copy secret**, paste within 30 seconds |
-| Multi-line key (PEM etc.) | Tick **Show secret** while editing, then paste |
-| Lock on start | Tick **Ask for Windows Hello on start** (needs a Windows Hello PIN, face or fingerprint) |
-| Back up | **Back up…**, choose a password of 10+ characters, save the `.kvbackup` file |
-| Restore | **Restore…**, pick the file, enter its password. Adds missing entries; where both have an entry, the newer one wins. Nothing is deleted |
-| Developer export | **Export .env…** writes API key entries (not passwords) as `NAME='value'` |
+| Ctrl+N | New entry |
+| Ctrl+S | Save |
+| Esc | Cancel editing |
+| Ctrl+F | Search |
+| Ctrl+1 / Ctrl+2 | Passwords / Secrets |
 
-## Where your data is, and how safe it is
+## Security
 
-Everything is in `%APPDATA%\KeyVault\vault.dat`, encrypted with the Windows Data Protection API (DPAPI). The previous version is kept as `vault.dat.bak`.
+Your vault is `%APPDATA%\SecretVault\vault.dat`, encrypted with the Windows Data Protection API (DPAPI). The previous version is kept as `vault.dat.bak`.
 
-**The vault only opens with your Windows account on this PC.** Copying the file elsewhere is useless. Before reinstalling Windows, changing PC or deleting your Windows account, **make a backup**. A forced password reset by an administrator can also make DPAPI data unreadable.
+**It only opens with your Windows account on this PC.** Make a backup before reinstalling Windows, changing PC or deleting your account. A password reset forced by an administrator can also make the data unreadable.
 
-Protects against: someone copying the file, other users of the same PC, someone reading the disk of a lost PC.
+| Protects against | Does not protect against |
+|---|---|
+| Someone copying the vault file | Malware running under your Windows account |
+| Other users of the same PC | Someone using your PC while you are signed in and the app is unlocked |
+| Someone reading the disk of a lost PC | A weak backup password |
 
-Does **not** protect against: malware running under your account, or someone using your PC while you are signed in. The Windows Hello prompt only guards the app window; it does not add a second layer of encryption.
+- The Windows Hello lock guards the app window. It does not add a second layer of encryption.
+- Backups use AES-256-CBC with HMAC-SHA256; the key is derived from your password with PBKDF2-SHA256 (600,000 rounds). A forgotten backup password cannot be recovered.
+- An exported `.env` file is plain text. Delete it when you are done.
+- The app has not had an independent security audit.
 
-Backup files are encrypted with AES-256 and a key derived from your password (PBKDF2-SHA256, 600,000 rounds). A forgotten backup password cannot be recovered.
+Found a security problem? Please report it privately through [GitHub security advisories](https://github.com/dn-lx/secret-vault/security/advisories/new).
 
-An exported `.env` file is plain text. Delete it when you are done.
+## Coming from Key Vault (the earlier preview)
 
-## Build and test
+On first start, Secret Vault copies your entries from `%APPDATA%\KeyVault`. The old data is left as it is. Old `.kvbackup` files can be restored too.
 
-Uses only the C# compiler and libraries that ship with Windows; no Visual Studio, .NET SDK or packages.
+## Build from source
+
+Needs [Node.js](https://nodejs.org), [Rust](https://rustup.rs) and the Visual Studio C++ Build Tools.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 ```
 
-This runs the tests, then writes to `dist\`:
+This runs the tests and writes the installer, portable zip, MSIX and checksums to `dist\`.
 
-| File | For |
+| Command | Does |
 |---|---|
-| `KeyVault.exe` | running directly |
-| `KeyVault-1.0.0-portable.zip` | sending to testers |
-| `KeyVault-1.0.0-unsigned.msix` | the Microsoft Store (cannot be double-click installed while unsigned) |
+| `npm run dev` | Runs the app while developing |
+| `npm test` | Tests encryption, storage, backup and export |
+| `npm run e2e` | Drives the built app's window with made-up entries (overwrites your clipboard) |
 
-Tests only (encryption round trip, storage, backup, export):
+To try the app without touching your real vault: `secret-vault.exe --data C:\some\empty\folder`.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\test.ps1
-```
+## Releasing a new version
 
-End-to-end check of the real window with made-up entries. Needs an unlocked desktop, takes about a minute, overwrites your clipboard; don't touch the mouse or keyboard while it runs:
+1. Set the version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`; update `docs/RELEASE-NOTES.md`.
+2. Commit, then `git tag v1.1.0` and `git push origin main v1.1.0`.
 
-```powershell
-powershell -STA -ExecutionPolicy Bypass -File tests\ui-smoke.ps1 -WorkDir "$env:TEMP\keyvault-smoke-$(Get-Random)"
-```
-
-To try the app without touching your real vault, start it with `KeyVault.exe --data C:\some\empty\folder`.
+GitHub Actions tests, builds and publishes the release.
 
 ## Layout
 
 ```
-src\Core      encryption, storage, backup, .env export
-src\App       window, clipboard handling, Windows Hello
-tests         unit tests and the UI check
-scripts       build, test, icon and MSIX packaging
-packaging     Store manifest and icons
-docs          Store guide, privacy policy, note for testers
+ui/           the window: HTML, CSS, JavaScript (no framework)
+src-tauri/    Rust: encryption, storage, backup, clipboard, Windows Hello
+tests/        end-to-end test and compatibility fixture
+scripts/      build and MSIX packaging
+docs/         release notes, privacy policy, Microsoft Store guide
 ```
+
+Publishing to the Microsoft Store: see [docs/STORE-SUBMISSION.md](docs/STORE-SUBMISSION.md).

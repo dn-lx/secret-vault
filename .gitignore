@@ -1,6 +1,11 @@
-build/
+node_modules/
+src-tauri/target/
+src-tauri/gen/
 dist/
+build/
 *.pfx
 .env
 *.env
 *.kvbackup
+*.svbackup
+!tests/fixtures/*.kvbackup

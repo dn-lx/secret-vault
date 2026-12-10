@@ -1,82 +1,69 @@
-# Tests, builds and packages Key Vault. Needs nothing beyond what ships with Windows 10/11.
+# Tests, builds and packages Secret Vault into dist\.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 #
+# Needs Node.js, Rust and the Visual Studio C++ Build Tools.
 # For a Microsoft Store upload, pass the values from Partner Center (see docs\STORE-SUBMISSION.md).
 param(
-    [string]$Version = '1.0.0',
-    [string]$DisplayName = 'Key Vault',
-    [string]$IdentityName = 'KeyVaultLocal.Preview',
+    # Package what was already built, without testing and compiling again.
+    [switch]$SkipBuild,
+    [string]$DisplayName = 'Secret Vault',
+    [string]$IdentityName = 'SecretVault.Preview',
     [string]$Publisher = 'CN=PublisherPlaceholder',
     [string]$PublisherDisplayName = 'Publisher placeholder'
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$fx = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
-$build = Join-Path $root 'build'
+. (Join-Path $PSScriptRoot 'env.ps1')
+Set-Location $root
+
+function Invoke-Step([scriptblock]$Command) {
+    & $Command
+    if ($LASTEXITCODE -ne 0) { throw "Failed: $Command" }
+}
+
+$version = (Get-Content src-tauri\tauri.conf.json -Raw | ConvertFrom-Json).version
+
+if (-not $SkipBuild) {
+    Write-Host '== Packages'
+    Invoke-Step { npm.cmd ci --no-audit --no-fund }
+    Write-Host '== Tests'
+    Invoke-Step { cargo test --manifest-path src-tauri/Cargo.toml --release --locked }
+    Write-Host '== App and installer'
+    Invoke-Step { npx.cmd tauri build -- --locked }
+}
+
+$release = Join-Path $root 'src-tauri\target\release'
 $dist = Join-Path $root 'dist'
-$assets = Join-Path $root 'packaging\Assets'
+$stage = Join-Path $root 'build'
+if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+New-Item -ItemType Directory -Force $dist, $stage | Out-Null
+Get-ChildItem $dist -File | Where-Object { $_.Name -like 'SecretVault-*' -or $_.Name -eq 'SHA256SUMS.txt' } | Remove-Item -Force
 
-if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Version must look like 1.0.0' }
+$setup = Get-ChildItem "$release\bundle\nsis\*_$($version)_x64-setup.exe" | Select-Object -First 1
+if (-not $setup) { throw 'Installer not found.' }
+Copy-Item $setup.FullName "$dist\SecretVault-$version-setup.exe"
 
-Write-Host '== Tests'
-& (Join-Path $PSScriptRoot 'test.ps1')
+Write-Host '== Portable zip'
+Copy-Item "$release\secret-vault.exe" $stage
+Copy-Item docs\TESTER-README.txt "$stage\READ ME FIRST.txt"
+Compress-Archive -Path "$stage\secret-vault.exe", "$stage\READ ME FIRST.txt" -DestinationPath "$dist\SecretVault-$version-portable.zip"
 
-Write-Host '== App'
-if (-not (Test-Path "$assets\app.ico")) { & (Join-Path $PSScriptRoot 'make-icons.ps1') }
-New-Item -ItemType Directory -Force $build, $dist | Out-Null
+Write-Host '== MSIX (for the Microsoft Store)'
+$manifest = Get-Content packaging\AppxManifest.xml -Raw -Encoding UTF8
+$values = @{ DisplayName = $DisplayName; IdentityName = $IdentityName; Publisher = $Publisher; PublisherDisplayName = $PublisherDisplayName; Version = "$version.0" }
+foreach ($key in $values.Keys) { $manifest = $manifest.Replace("{$key}", [System.Security.SecurityElement]::Escape($values[$key])) }
+Set-Content -Path "$stage\AppxManifest.xml" -Value $manifest -Encoding utf8
+$icons = Join-Path $root 'src-tauri\icons'
+& (Join-Path $PSScriptRoot 'pack-msix.ps1') -Output "$dist\SecretVault-$version-unsigned.msix" -Manifest "$stage\AppxManifest.xml" -Files @{
+    'secret-vault.exe'             = "$release\secret-vault.exe"
+    'Assets\StoreLogo.png'         = "$icons\StoreLogo.png"
+    'Assets\Square44x44Logo.png'   = "$icons\Square44x44Logo.png"
+    'Assets\Square150x150Logo.png' = "$icons\Square150x150Logo.png"
+}
 
-$info = @"
-using System.Reflection;
-[assembly: AssemblyTitle("Key Vault")]
-[assembly: AssemblyProduct("Key Vault")]
-[assembly: AssemblyDescription("Local, encrypted storage for API keys and passwords")]
-[assembly: AssemblyVersion("$Version.0")]
-[assembly: AssemblyFileVersion("$Version.0")]
-"@
-Set-Content -Path "$build\AssemblyInfo.cs" -Value $info -Encoding utf8
+$sums = Get-ChildItem $dist -File -Filter SecretVault-* | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
+Set-Content -Path "$dist\SHA256SUMS.txt" -Value $sums -Encoding ascii
 
-$runtime = (Get-ChildItem "$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\System.Runtime" -Recurse -Filter System.Runtime.dll | Select-Object -First 1).FullName
-$references = @(
-    "$fx\WPF\PresentationFramework.dll", "$fx\WPF\PresentationCore.dll", "$fx\WPF\WindowsBase.dll",
-    "$fx\System.Xaml.dll", "$fx\System.Security.dll", "$fx\System.Runtime.Serialization.dll", "$fx\System.Xml.dll",
-    $runtime, "$fx\System.Runtime.WindowsRuntime.dll",
-    "$env:WINDIR\System32\WinMetadata\Windows.Foundation.winmd", "$env:WINDIR\System32\WinMetadata\Windows.Security.winmd"
-) | ForEach-Object { "/r:$_" }
-$sources = @(Get-ChildItem "$root\src\Core\*.cs", "$root\src\App\*.cs" | ForEach-Object FullName) + "$build\AssemblyInfo.cs"
-
-& "$fx\csc.exe" /nologo /warnaserror /utf8output /codepage:65001 /target:winexe /optimize+ "/out:$build\KeyVault.exe" `
-    "/win32manifest:$root\src\App\app.manifest" "/win32icon:$assets\app.ico" `
-    "/resource:$root\src\App\MainWindow.xaml,MainWindow.xaml" `
-    "/resource:$root\src\App\PasswordDialog.xaml,PasswordDialog.xaml" `
-    $references $sources
-if ($LASTEXITCODE -ne 0) { throw 'App build failed.' }
-
-Write-Host '== Portable download'
-$portable = "$dist\KeyVault-$Version-portable"
-if (Test-Path $portable) { Remove-Item -Recurse -Force $portable }
-New-Item -ItemType Directory -Force $portable | Out-Null
-Copy-Item "$build\KeyVault.exe" $portable
-Copy-Item "$root\docs\TESTER-README.txt" "$portable\READ ME FIRST.txt"
-Copy-Item "$build\KeyVault.exe" "$dist\KeyVault.exe" -Force
-$zip = "$portable.zip"
-if (Test-Path $zip) { Remove-Item -Force $zip }
-Compress-Archive -Path "$portable\*" -DestinationPath $zip
-Remove-Item -Recurse -Force $portable
-
-Write-Host '== MSIX'
-$manifest = Get-Content "$root\packaging\AppxManifest.xml" -Raw -Encoding UTF8
-$escape = { param($s) [System.Security.SecurityElement]::Escape($s) }
-$manifest = $manifest.Replace('{DisplayName}', (& $escape $DisplayName)).Replace('{IdentityName}', (& $escape $IdentityName)).Replace('{Publisher}', (& $escape $Publisher)).Replace('{PublisherDisplayName}', (& $escape $PublisherDisplayName)).Replace('{Version}', "$Version.0")
-Set-Content -Path "$build\AppxManifest.xml" -Value $manifest -Encoding utf8
-$msix = "$dist\KeyVault-$Version-unsigned.msix"
-& (Join-Path $PSScriptRoot 'pack-msix.ps1') -Output $msix -Files @{
-    'KeyVault.exe'                      = "$build\KeyVault.exe"
-    'Assets\StoreLogo.png'              = "$assets\StoreLogo.png"
-    'Assets\Square44x44Logo.png'        = "$assets\Square44x44Logo.png"
-    'Assets\Square150x150Logo.png'      = "$assets\Square150x150Logo.png"
-} -Manifest "$build\AppxManifest.xml"
-
-Write-Host ''
 Write-Host '== Done'
-Get-ChildItem $dist | ForEach-Object { '{0,10:N0} KB  {1}' -f [math]::Ceiling($_.Length / 1KB), $_.FullName }
+Get-ChildItem $dist | ForEach-Object { '{0,10:N0} KB  {1}' -f [math]::Ceiling($_.Length / 1KB), $_.Name }

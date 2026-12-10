@@ -1,0 +1,151 @@
+//! The few Windows APIs the app needs: DPAPI, the clipboard and Windows Hello.
+
+use sha2::{Digest, Sha256};
+use std::thread::sleep;
+use std::time::Duration;
+use windows::core::{factory, HSTRING, PCWSTR};
+use windows_future::IAsyncOperation;
+use windows::Security::Credentials::UI::{
+    UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability,
+};
+use windows::Win32::Foundation::{GlobalFree, LocalFree, HANDLE, HGLOBAL, HLOCAL, HWND};
+use windows::Win32::Security::Cryptography::{
+    CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::WinRT::IUserConsentVerifierInterop;
+
+const ENTROPY: &[u8] = b"KeyVault.v1";
+const CF_UNICODETEXT: u32 = 13;
+
+// ---- DPAPI: only the same Windows account on the same PC can decrypt ----
+
+fn blob(data: &[u8]) -> CRYPT_INTEGER_BLOB {
+    CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 }
+}
+
+/// Copies a buffer Windows allocated for us, then frees it.
+unsafe fn take(out: CRYPT_INTEGER_BLOB) -> Vec<u8> {
+    let copy = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+    LocalFree(Some(HLOCAL(out.pbData as _)));
+    copy
+}
+
+pub fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>, String> {
+    let (input, entropy) = (blob(plain), blob(ENTROPY));
+    let mut out = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        CryptProtectData(&input, PCWSTR::null(), Some(&entropy), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+            .map_err(|e| format!("Windows could not encrypt the data: {e}"))?;
+        Ok(take(out))
+    }
+}
+
+pub fn dpapi_unprotect(cipher: &[u8]) -> Result<Vec<u8>, String> {
+    let (input, entropy) = (blob(cipher), blob(ENTROPY));
+    let mut out = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        CryptUnprotectData(&input, None, Some(&entropy), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+            .map_err(|e| format!("Windows could not decrypt the data: {e}"))?;
+        Ok(take(out))
+    }
+}
+
+// ---- Clipboard ----
+
+/// Runs `action` with the clipboard open; another program may hold it briefly, so retry.
+fn with_clipboard<T>(owner: isize, action: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let owner = HWND(owner as _);
+    for _ in 0..10 {
+        if unsafe { OpenClipboard(Some(owner)) }.is_ok() {
+            let result = action();
+            let _ = unsafe { CloseClipboard() };
+            return result;
+        }
+        sleep(Duration::from_millis(30));
+    }
+    Err("Another program is using the clipboard. Try again.".into())
+}
+
+unsafe fn put(format: u32, bytes: &[u8]) -> Result<(), String> {
+    let memory: HGLOBAL = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).map_err(|e| e.to_string())?;
+    let target = GlobalLock(memory) as *mut u8;
+    if target.is_null() {
+        let _ = GlobalFree(Some(memory));
+        return Err("Could not copy to the clipboard.".into());
+    }
+    std::ptr::copy_nonoverlapping(bytes.as_ptr(), target, bytes.len());
+    let _ = GlobalUnlock(memory);
+    // On success the clipboard owns the memory.
+    if let Err(e) = SetClipboardData(format, Some(HANDLE(memory.0))) {
+        let _ = GlobalFree(Some(memory));
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+fn fingerprint(text: &str) -> [u8; 32] {
+    Sha256::digest(text.as_bytes()).into()
+}
+
+/// Copies text. A sensitive value is kept out of clipboard history (Win+V) and cloud sync;
+/// the returned fingerprint lets the caller clear it later without keeping the value.
+pub fn clipboard_copy(owner: isize, text: &str, sensitive: bool) -> Result<[u8; 32], String> {
+    let wide: Vec<u8> = text.encode_utf16().chain(Some(0)).flat_map(u16::to_le_bytes).collect();
+    with_clipboard(owner, || unsafe {
+        EmptyClipboard().map_err(|e| e.to_string())?;
+        if sensitive {
+            for name in [
+                "ExcludeClipboardContentFromMonitorProcessing",
+                "CanIncludeInClipboardHistory",
+                "CanUploadToCloudClipboard",
+            ] {
+                put(RegisterClipboardFormatW(&HSTRING::from(name)), &0u32.to_le_bytes())?;
+            }
+        }
+        put(CF_UNICODETEXT, &wide)
+    })?;
+    Ok(fingerprint(text))
+}
+
+/// Empties the clipboard only if it still holds the value with this fingerprint.
+pub fn clipboard_clear_if(owner: isize, expected: [u8; 32]) -> Result<bool, String> {
+    with_clipboard(owner, || unsafe {
+        let Ok(handle) = GetClipboardData(CF_UNICODETEXT) else { return Ok(false) };
+        let memory = HGLOBAL(handle.0);
+        let source = GlobalLock(memory) as *const u16;
+        if source.is_null() {
+            return Ok(false);
+        }
+        let all = std::slice::from_raw_parts(source, GlobalSize(memory) / 2);
+        let length = all.iter().position(|&c| c == 0).unwrap_or(all.len());
+        let text = String::from_utf16_lossy(&all[..length]);
+        let _ = GlobalUnlock(memory);
+        if fingerprint(&text) != expected {
+            return Ok(false);
+        }
+        EmptyClipboard().map_err(|e| e.to_string())?;
+        Ok(true)
+    })
+}
+
+// ---- Windows Hello ----
+
+pub fn hello_available() -> bool {
+    UserConsentVerifier::CheckAvailabilityAsync()
+        .and_then(|op| op.get())
+        .map(|a| a == UserConsentVerifierAvailability::Available)
+        .unwrap_or(false)
+}
+
+/// Shows the Windows Hello prompt in front of the given window. Blocks until the user answers.
+pub fn hello_verify(owner: isize, message: &str) -> Result<bool, String> {
+    let fail = |e: windows::core::Error| format!("Windows Hello failed: {e}");
+    let interop = factory::<UserConsentVerifier, IUserConsentVerifierInterop>().map_err(fail)?;
+    let operation: IAsyncOperation<UserConsentVerificationResult> =
+        unsafe { interop.RequestVerificationForWindowAsync(HWND(owner as _), &HSTRING::from(message)) }.map_err(fail)?;
+    Ok(operation.get().map_err(fail)? == UserConsentVerificationResult::Verified)
+}

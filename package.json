@@ -1,0 +1,16 @@
+{
+  "name": "secret-vault",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local, encrypted storage for passwords and secrets on Windows",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "e2e": "node tests/e2e.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}

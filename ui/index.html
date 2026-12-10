@@ -1,0 +1,74 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Secret Vault</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app" class="app" data-area="password" hidden>
+    <nav class="sidebar" aria-label="Areas">
+      <div class="brand">
+        <span class="logo" data-icon="key"></span>
+        <span>Secret Vault</span>
+      </div>
+
+      <button class="area" data-area="password" id="area-password">
+        <span class="area-icon" data-icon="lock"></span>
+        <span class="area-text"><strong>Passwords</strong><small>Your logins</small></span>
+        <span class="count" id="count-password">0</span>
+      </button>
+      <button class="area" data-area="secret" id="area-secret">
+        <span class="area-icon" data-icon="braces"></span>
+        <span class="area-text"><strong>Secrets</strong><small>API keys &amp; tokens</small></span>
+        <span class="count" id="count-secret">0</span>
+      </button>
+
+      <div class="grow"></div>
+
+      <button class="nav" id="backup"><span data-icon="download"></span>Back up</button>
+      <button class="nav" id="restore"><span data-icon="upload"></span>Restore</button>
+      <button class="nav" id="export-env"><span data-icon="file"></span>Export .env</button>
+      <button class="nav" id="settings"><span data-icon="gear"></span>Settings</button>
+      <button class="nav" id="lock-now" hidden><span data-icon="lock"></span>Lock now</button>
+      <p class="version" id="version"></p>
+    </nav>
+
+    <section class="list-pane" aria-labelledby="list-title">
+      <header class="list-header">
+        <h1 id="list-title">Passwords</h1>
+        <button class="primary" id="new-entry" title="New entry (Ctrl+N)"><span data-icon="plus"></span>New</button>
+      </header>
+      <div class="search">
+        <span data-icon="search"></span>
+        <input id="search" type="search" placeholder="Search" aria-label="Search" autocomplete="off" spellcheck="false">
+      </div>
+      <ul id="list" class="list"></ul>
+      <button id="elsewhere" class="elsewhere" hidden></button>
+    </section>
+
+    <main id="detail" class="detail"></main>
+  </div>
+
+  <div id="lock-screen" class="cover" hidden>
+    <span class="cover-icon" data-icon="lock"></span>
+    <h2>Secret Vault is locked</h2>
+    <p>Use your face, fingerprint or Windows PIN to open it.</p>
+    <button class="primary large" id="unlock">Unlock with Windows Hello</button>
+  </div>
+
+  <div id="error-screen" class="cover" hidden>
+    <span class="cover-icon" data-icon="alert"></span>
+    <h2>The vault could not be opened</h2>
+    <p id="error-text" class="pre"></p>
+    <p>Nothing has been changed or deleted.</p>
+  </div>
+
+  <dialog id="dialog"></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

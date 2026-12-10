@@ -1,0 +1,421 @@
+// No console window in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod backup;
+mod envfile;
+mod vault;
+mod win;
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+use vault::{Entry, MergeResult, Vault};
+
+const CLIPBOARD_SECONDS: u64 = 30;
+const MAX_BACKUP_BYTES: u64 = 50 * 1024 * 1024;
+
+struct Inner {
+    vault: Option<Vault>,
+    load_error: Option<String>,
+    imported: bool,
+    locked: bool,
+    /// Counts secret copies, so only the latest timer clears the clipboard.
+    copy_number: u64,
+    copied: Option<[u8; 32]>,
+    /// Backup file chosen for restore. The page never supplies file paths itself.
+    restore_from: Option<PathBuf>,
+}
+
+struct Shared {
+    inner: Mutex<Inner>,
+    data_dir: PathBuf,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl Inner {
+    /// Every command that touches entries goes through here, so a locked app reveals nothing.
+    fn open_vault(&mut self) -> Result<&mut Vault, String> {
+        if self.locked {
+            return Err("Secret Vault is locked.".into());
+        }
+        self.vault.as_mut().ok_or_else(|| "The vault is not open.".into())
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Status {
+    locked: bool,
+    hello_enabled: bool,
+    hello_available: bool,
+    imported: bool,
+    load_error: Option<String>,
+    version: String,
+    data_dir: String,
+}
+
+/// What the page gets in lists: everything except the secret itself.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Summary {
+    id: String,
+    kind: &'static str,
+    name: String,
+    username: String,
+    url: String,
+    notes: String,
+    variable: String,
+    has_secret: bool,
+    /// Milliseconds since 1970.
+    updated: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EntryInput {
+    #[serde(default)]
+    id: String,
+    kind: String,
+    name: String,
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    url: String,
+    secret: String,
+    #[serde(default)]
+    notes: String,
+}
+
+fn handle_of(window: &WebviewWindow) -> Result<isize, String> {
+    Ok(window.hwnd().map_err(|e| e.to_string())?.0 as isize)
+}
+
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn status(app: AppHandle, shared: State<'_, Shared>) -> Result<Status, String> {
+    let hello_available = blocking(win::hello_available).await?;
+    let inner = shared.lock();
+    Ok(Status {
+        locked: inner.locked,
+        hello_enabled: inner.vault.as_ref().is_some_and(|v| v.data().require_windows_hello),
+        hello_available,
+        imported: inner.imported,
+        load_error: inner.load_error.clone(),
+        version: app.package_info().version.to_string(),
+        data_dir: shared.data_dir.display().to_string(),
+    })
+}
+
+#[tauri::command]
+async fn unlock(window: WebviewWindow, shared: State<'_, Shared>) -> Result<bool, String> {
+    let owner = handle_of(&window)?;
+    // If Windows Hello was removed from this PC, do not strand the user: the lock is a convenience gate.
+    let verified = blocking(move || {
+        if win::hello_available() {
+            win::hello_verify(owner, "Unlock Secret Vault")
+        } else {
+            Ok(true)
+        }
+    })
+    .await??;
+    if verified {
+        shared.lock().locked = false;
+    }
+    Ok(verified)
+}
+
+#[tauri::command]
+fn lock(shared: State<'_, Shared>) {
+    let mut inner = shared.lock();
+    if inner.vault.as_ref().is_some_and(|v| v.data().require_windows_hello) {
+        inner.locked = true;
+    }
+}
+
+#[tauri::command]
+async fn set_hello(window: WebviewWindow, shared: State<'_, Shared>, enabled: bool) -> Result<bool, String> {
+    shared.lock().open_vault()?;
+    let owner = handle_of(&window)?;
+    // Confirm in both directions. Turning it off is allowed if Hello is gone.
+    let confirmed = blocking(move || {
+        if win::hello_available() {
+            win::hello_verify(owner, "Change the Secret Vault lock")
+        } else {
+            Ok(!enabled)
+        }
+    })
+    .await??;
+    if confirmed {
+        shared.lock().open_vault()?.set_require_hello(enabled)?;
+    }
+    Ok(confirmed)
+}
+
+#[tauri::command]
+fn list_entries(shared: State<'_, Shared>) -> Result<Vec<Summary>, String> {
+    let mut inner = shared.lock();
+    let mut list: Vec<Summary> = inner
+        .open_vault()?
+        .data()
+        .entries
+        .iter()
+        .map(|e| Summary {
+            id: e.id.clone(),
+            kind: if e.kind == vault::PASSWORD { "password" } else { "secret" },
+            name: e.name.clone(),
+            username: e.username.clone(),
+            url: e.url.clone(),
+            notes: e.notes.clone(),
+            variable: envfile::variable_name(&e.name),
+            has_secret: !e.secret.is_empty(),
+            updated: (e.updated - 621_355_968_000_000_000).max(0) / 10_000,
+        })
+        .collect();
+    list.sort_by_key(|s| s.name.to_lowercase());
+    Ok(list)
+}
+
+#[tauri::command]
+fn get_secret(shared: State<'_, Shared>, id: String) -> Result<String, String> {
+    Ok(shared.lock().open_vault()?.find(&id)?.secret.clone())
+}
+
+#[tauri::command]
+fn save_entry(shared: State<'_, Shared>, entry: EntryInput) -> Result<String, String> {
+    let kind = if entry.kind == "password" { vault::PASSWORD } else { vault::SECRET };
+    shared.lock().open_vault()?.save_entry(Entry {
+        id: entry.id,
+        kind: kind.into(),
+        name: entry.name,
+        username: entry.username,
+        url: entry.url,
+        secret: entry.secret,
+        notes: entry.notes,
+        updated: 0,
+    })
+}
+
+#[tauri::command]
+fn delete_entry(shared: State<'_, Shared>, id: String) -> Result<(), String> {
+    shared.lock().open_vault()?.delete(&id)
+}
+
+/// Copies one field of an entry. A secret is cleared from the clipboard after a short time.
+#[tauri::command]
+fn copy_field(app: AppHandle, window: WebviewWindow, shared: State<'_, Shared>, id: String, field: String) -> Result<u64, String> {
+    let owner = handle_of(&window)?;
+    let (value, sensitive) = {
+        let mut inner = shared.lock();
+        let entry = inner.open_vault()?.find(&id)?;
+        match field.as_str() {
+            "secret" => (entry.secret.clone(), true),
+            "username" => (entry.username.clone(), false),
+            "url" => (entry.url.clone(), false),
+            "variable" => (envfile::variable_name(&entry.name), false),
+            _ => return Err("Unknown field.".into()),
+        }
+    };
+    let fingerprint = win::clipboard_copy(owner, &value, sensitive)?;
+    if !sensitive {
+        return Ok(0);
+    }
+    let number = {
+        let mut inner = shared.lock();
+        inner.copy_number += 1;
+        inner.copied = Some(fingerprint);
+        inner.copy_number
+    };
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(CLIPBOARD_SECONDS));
+        let shared = app.state::<Shared>();
+        if shared.lock().copy_number != number {
+            return;
+        }
+        if clear_copied(&shared, owner) {
+            let _ = app.emit("clipboard-cleared", ());
+        }
+    });
+    Ok(CLIPBOARD_SECONDS)
+}
+
+fn clear_copied(shared: &Shared, owner: isize) -> bool {
+    let copied = shared.lock().copied.take();
+    copied.is_some_and(|f| win::clipboard_clear_if(owner, f).unwrap_or(false))
+}
+
+/// Returns the file written, or nothing if the user cancelled the dialog.
+#[tauri::command]
+async fn export_backup(app: AppHandle, window: WebviewWindow, shared: State<'_, Shared>, password: String) -> Result<Option<String>, String> {
+    let data = shared.lock().open_vault()?.data().clone();
+    let password = zeroize::Zeroizing::new(password);
+    let file = blocking(move || backup::create(&data, &password)).await??;
+    let Some(path) = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Save backup")
+        .add_filter("Secret Vault backup", &["svbackup"])
+        .set_file_name("secret-vault.svbackup")
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&path, file).map_err(|e| format!("Could not save the backup: {e}"))?;
+    Ok(Some(path.display().to_string()))
+}
+
+#[tauri::command]
+async fn pick_backup(app: AppHandle, window: WebviewWindow, shared: State<'_, Shared>) -> Result<Option<String>, String> {
+    shared.lock().open_vault()?;
+    let Some(path) = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Choose a backup")
+        .add_filter("Secret Vault backup", &["svbackup", "kvbackup"])
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+    shared.lock().restore_from = Some(path);
+    Ok(name)
+}
+
+#[tauri::command]
+async fn restore_backup(shared: State<'_, Shared>, password: String) -> Result<MergeResult, String> {
+    let path = shared.lock().restore_from.clone().ok_or("Choose a backup file first.")?;
+    let password = zeroize::Zeroizing::new(password);
+    let data = blocking(move || {
+        let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
+        if size > MAX_BACKUP_BYTES {
+            return Err("This is not a Secret Vault backup file.".to_string());
+        }
+        backup::open(&std::fs::read(&path).map_err(|e| e.to_string())?, &password)
+    })
+    .await??;
+    let mut inner = shared.lock();
+    let result = inner.open_vault()?.merge(data.entries)?;
+    inner.restore_from = None;
+    Ok(result)
+}
+
+#[tauri::command]
+async fn export_env(app: AppHandle, window: WebviewWindow, shared: State<'_, Shared>) -> Result<Option<String>, String> {
+    let text = zeroize::Zeroizing::new(envfile::build(&shared.lock().open_vault()?.data().entries));
+    let Some(path) = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Export unencrypted .env file")
+        .add_filter("Environment file", &["env"])
+        .set_file_name("secrets.env")
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&path, text.as_bytes()).map_err(|e| format!("Could not save the file: {e}"))?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// `--data <folder>` keeps the vault somewhere else (used for testing).
+fn data_dir_argument() -> Option<PathBuf> {
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--data" {
+            return args.next().map(PathBuf::from);
+        }
+    }
+    None
+}
+
+fn open_state() -> Shared {
+    let app_data = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default());
+    let custom = data_dir_argument();
+    let use_default = custom.is_none();
+    let data_dir = custom.unwrap_or_else(|| app_data.join("SecretVault"));
+
+    let imported = if use_default {
+        Vault::import_legacy(&data_dir, &app_data.join("KeyVault"))
+    } else {
+        Ok(false)
+    };
+    // If the import fails, do not start an empty vault that would hide the old data.
+    let opened = imported.and_then(|imported| Vault::open(&data_dir).map(|v| (v, imported)));
+    let (vault, imported, load_error) = match opened {
+        Ok((vault, imported)) => (Some(vault), imported, None),
+        Err(error) => (None, false, Some(error)),
+    };
+    let locked = vault.as_ref().is_some_and(|v| v.data().require_windows_hello);
+    Shared {
+        inner: Mutex::new(Inner { vault, load_error, imported, locked, copy_number: 0, copied: None, restore_from: None }),
+        data_dir,
+    }
+}
+
+fn main() {
+    let mut builder = tauri::Builder::default();
+    // One window per vault, so two copies cannot overwrite each other's changes.
+    if data_dir_argument().is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }));
+    }
+    builder
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            app.manage(open_state());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            status,
+            unlock,
+            lock,
+            set_hello,
+            list_entries,
+            get_secret,
+            save_entry,
+            delete_entry,
+            copy_field,
+            export_backup,
+            pick_backup,
+            restore_backup,
+            export_env
+        ])
+        .build(tauri::generate_context!())
+        .expect("could not start Secret Vault")
+        .run(|app, event| {
+            // Do not leave a copied secret behind when the app closes.
+            if let RunEvent::ExitRequested { .. } = event {
+                if let Some(window) = app.get_webview_window("main") {
+                    if let Ok(owner) = handle_of(&window) {
+                        clear_copied(&app.state::<Shared>(), owner);
+                    }
+                }
+            }
+            if let RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { .. }, .. } = &event {
+                if let Some(window) = app.get_webview_window(label) {
+                    if let Ok(owner) = handle_of(&window) {
+                        clear_copied(&app.state::<Shared>(), owner);
+                    }
+                }
+            }
+        });
+}
