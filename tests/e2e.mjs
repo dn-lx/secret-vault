@@ -185,11 +185,60 @@ try {
   await until(`document.querySelector('.detail-header h2')?.textContent === 'Streaming service'`, 'rename');
   check(true, 'edits an entry');
 
+  const addresses = () => js(`[...document.querySelectorAll('.urls .value')].map((e) => e.title).join('|')`);
+  await click('#edit');
+  await until(`document.querySelector('#f-url')`, 'editor opens');
+  await type('#f-url', 'https://www.stream.example.com/');
+  await click('#add-url');
+  await type('#f-url-2', 'https://develop.stream.example.com');
+  await click('#add-url');
+  await type('#f-url-3', 'https://www.stream.example.com/');
+  await click('#add-url');
+  await js(`(() => { const d = new DataTransfer(); d.setData('text', 'tv.example.com\\nold.example.com'); document.querySelector('#f-url-4').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); })()`);
+  check((await js(`document.querySelectorAll('.url-rows input').length`)) === 5, 'pasting two lines fills two website rows');
+  await screenshot('websites-edit');
+  await js(`document.querySelector('#f-url-5').nextElementSibling.click()`);
+  check((await js(`document.querySelectorAll('.url-rows input').length`)) === 4, 'a website row can be removed');
+  await click('#save');
+  await until(`document.querySelectorAll('.urls li').length === 3`, 'websites are saved');
+  check((await addresses()) === 'https://www.stream.example.com/|https://develop.stream.example.com|tv.example.com', 'several websites are saved in order, repeats dropped');
+  await js(`document.getElementById('toast').textContent = ''; document.querySelectorAll('.urls li')[1].querySelectorAll('button')[1].click()`);
+  await until(`document.getElementById('toast').textContent.includes('copied')`, 'copy message');
+  check(clipboard() === 'https://develop.stream.example.com', 'Copy takes the chosen website');
+  await screenshot('websites');
+  await type('#search', 'develop.stream');
+  check((await names()).join() === 'Streaming service', 'search finds a further website');
+  await type('#search', '');
+  check((await text('#backup-status')) === 'No backup made yet', 'reminds of the missing backup');
+
+  const press = (selector, key) => js(`document.querySelector(${q(selector)}).dispatchEvent(new KeyboardEvent('keydown', { key: ${q(key)}, bubbles: true, cancelable: true }))`);
+  await press('#search', 'ArrowDown');
+  await press('#list button', 'ArrowDown');
+  check((await js(`document.activeElement.querySelector('strong')?.textContent`)) === 'Online Bank (demo)', 'arrow keys move through the list');
+
+  await click('#backup');
+  await until(`document.querySelector('#dialog[open] input')`, 'backup dialog');
+  await click('#dialog button[aria-label="Show password"]');
+  check(await js(`(() => { const [a, b] = document.querySelectorAll('#dialog input'); return a.type === 'text' && b.type === 'password' && document.querySelector('#dialog button[aria-pressed="true"]')?.ariaLabel === 'Hide password'; })()`), 'each backup password field has its own Show/Hide');
+  await screenshot('backup');
+  await js(`document.getElementById('dialog').close()`);
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 880, height: 560, deviceScaleFactor: 1, mobile: false });
+  await click('#edit');
+  await until(`document.querySelector('#f-url')`, 'editor opens');
+  check(await js(`(() => { const s = document.querySelector('#save').getBoundingClientRect(); return s.bottom <= innerHeight && s.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth; })()`), 'Save stays visible in the smallest window');
+  await screenshot('small-edit');
+  await click('#cancel');
+  await screenshot('small');
+  await send('Emulation.clearDeviceMetricsOverride');
+
+  await js(`localStorage.setItem('lastBackup', String(Date.now()))`);
   await click('#delete');
   await until(`document.querySelector('#confirm-ok')`, 'delete question');
   await click('#confirm-ok');
   await until(`document.getElementById('count-password').textContent === '2'`, 'delete');
   check(true, 'deletes after confirming');
+  check((await text('#backup-status')) === 'Backed up today', 'shows when the last backup was made');
 
   await click('#settings');
   await until(`document.querySelector('#theme')`, 'settings open');

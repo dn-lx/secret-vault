@@ -17,6 +17,8 @@ use windows::Win32::System::DataExchange::{
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::WinRT::IUserConsentVerifierInterop;
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const ENTROPY: &[u8] = b"KeyVault.v1";
 const CF_UNICODETEXT: u32 = 13;
@@ -130,6 +132,28 @@ pub fn clipboard_clear_if(owner: isize, expected: [u8; 32]) -> Result<bool, Stri
         EmptyClipboard().map_err(|e| e.to_string())?;
         Ok(true)
     })
+}
+
+// ---- Browser ----
+
+/// The caller must pass a checked http or https address: Windows would also start programs.
+pub fn open_in_browser(owner: isize, address: &str) -> Result<(), String> {
+    let result = unsafe {
+        ShellExecuteW(
+            Some(HWND(owner as _)),
+            &HSTRING::from("open"),
+            &HSTRING::from(address),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Documented: a value above 32 means success.
+    if result.0 as isize > 32 {
+        Ok(())
+    } else {
+        Err("Windows could not open the browser.".into())
+    }
 }
 
 // ---- Windows Hello ----

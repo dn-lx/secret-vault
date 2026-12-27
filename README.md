@@ -11,10 +11,11 @@ Keep your passwords and API keys on your own PC, encrypted. No account, no serve
 ## Features
 
 - **Two areas.** *Passwords* for logins, *Secrets* for API keys, tokens and connection strings
+- **Several websites per login.** Open or copy each one; paste a list to add them all
 - **Hidden by default.** Press the eye to show a value
 - **Safe copy.** Copied secrets are cleared from the clipboard after 30 seconds and kept out of clipboard history (Win+V) and cloud clipboard
 - **Password generator** (8–64 characters)
-- **Encrypted backup and restore**, also to another PC
+- **Encrypted backup and restore**, also to another PC, with a reminder when your last backup is out of date
 - **`.env` export** of your secrets, for development
 - **Windows Hello lock** (optional): face, fingerprint or PIN on start and after 10 minutes without use
 - Search, keyboard shortcuts, light and dark theme
@@ -40,6 +41,7 @@ To uninstall, use Windows Settings → Apps. Your data stays in `%APPDATA%\Secre
 | Esc | Cancel editing |
 | Ctrl+F | Search |
 | Ctrl+1 / Ctrl+2 | Passwords / Secrets |
+| ↑ / ↓ | Move through the list |
 
 ## Security
 

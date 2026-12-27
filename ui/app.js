@@ -13,6 +13,8 @@ const AREAS = {
     secretLabel: 'Password',
     usernameLabel: 'Username or email',
     urlLabel: 'Website',
+    urlsLabel: 'Websites',
+    urlPlaceholder: 'https://example.com',
     namePlaceholder: 'For example: Email account',
     emptyText: 'Keep website logins and account passwords here.',
   },
@@ -21,7 +23,9 @@ const AREAS = {
     one: 'secret',
     secretLabel: 'Secret value',
     usernameLabel: 'Account (optional)',
-    urlLabel: 'Service URL (optional)',
+    urlLabel: 'Service URL',
+    urlsLabel: 'Service URLs',
+    urlPlaceholder: 'https://api.example.com',
     namePlaceholder: 'For example: OpenAI API key',
     emptyText: 'Keep API keys, tokens and connection strings here. They can be exported as a .env file.',
   },
@@ -43,6 +47,8 @@ const ICONS = {
   file: '<path d="M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h6"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
   dice: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h.01M15 15h.01M15 9h.01M9 15h.01M12 12h.01"/>',
+  open: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
   alert: '<path d="M12 3l10 18H2L12 3zM12 10v5M12 18h.01"/>',
 };
 
@@ -93,6 +99,36 @@ function button(text, iconName, props = {}) {
 
 function iconButton(iconName, label, onclick) {
   return el('button', { type: 'button', class: 'icon', title: label, 'aria-label': label, onclick }, icon(iconName));
+}
+
+/** Turns a masked field's eye button into a Show/Hide toggle. */
+function showToggle(what, isHidden, setHidden) {
+  const toggle = el('button', { type: 'button', class: 'icon' });
+  const update = () => {
+    const hidden = isHidden();
+    toggle.replaceChildren(icon(hidden ? 'eye' : 'eyeOff'));
+    toggle.title = `${hidden ? 'Show' : 'Hide'} ${what}`;
+    toggle.setAttribute('aria-label', toggle.title);
+    toggle.setAttribute('aria-pressed', String(!hidden));
+  };
+  toggle.addEventListener('click', async () => {
+    await setHidden(!isHidden());
+    update();
+  });
+  update();
+  return { toggle, update };
+}
+
+/** The short form of an address: without scheme, "www." and a lone slash at the end. */
+function shortUrl(url) {
+  return url.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/^([^/]+)\/$/, '$1');
+}
+
+function daysAgo(time) {
+  const midnight = (t) => new Date(t).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(Date.now()) - midnight(time)) / 86_400_000);
+  if (days <= 0) return 'today';
+  return days === 1 ? 'yesterday' : `${days} days ago`;
 }
 
 let toastTimer;
@@ -151,6 +187,11 @@ function passwordDialog({ title, text, action, repeat, submit }) {
     const first = el('input', { type: 'password', id: 'dialog-password', autocomplete: 'new-password', autofocus: true });
     const second = repeat ? el('input', { type: 'password', id: 'dialog-repeat', autocomplete: 'new-password' }) : null;
     const error = el('p', { class: 'error', role: 'alert' });
+    const reveal = (input) => el('div', { class: 'with-buttons' }, input, showToggle('password',
+      () => input.type === 'password',
+      (hidden) => { input.type = hidden ? 'password' : 'text'; }).toggle);
+    first.setAttribute('aria-label', 'Backup password');
+    second?.setAttribute('aria-label', 'Repeat the backup password');
     const ok = el('button', { type: 'submit', class: 'primary', id: 'dialog-ok' }, action);
     const cancel = button('Cancel', null, { onclick: () => close(null) });
     return el('form', {
@@ -178,8 +219,8 @@ function passwordDialog({ title, text, action, repeat, submit }) {
     },
       el('h2', {}, title),
       el('p', {}, text),
-      el('label', { class: 'field' }, el('span', {}, 'Backup password'), first),
-      repeat ? el('label', { class: 'field' }, el('span', {}, 'Repeat it'), second) : null,
+      el('div', { class: 'field' }, el('span', {}, 'Backup password'), reveal(first)),
+      repeat ? el('div', { class: 'field' }, el('span', {}, 'Repeat it'), reveal(second)) : null,
       error,
       el('div', { class: 'actions' }, cancel, ok));
   });
@@ -190,7 +231,24 @@ function passwordDialog({ title, text, action, repeat, submit }) {
 function visibleEntries(area) {
   const query = $('search').value.trim().toLowerCase();
   return state.entries.filter((e) => e.kind === area
-    && (!query || [e.name, e.username, e.url, e.notes].some((v) => v.toLowerCase().includes(query))));
+    && (!query || [e.name, e.username, ...e.urls, e.notes].some((v) => v.toLowerCase().includes(query))));
+}
+
+/** Copies the password straight from the list; appears on hover and keyboard focus. */
+function quickCopy(entry) {
+  const what = AREAS[entry.kind].secretLabel;
+  const copyButton = iconButton('copy', `Copy ${what.toLowerCase()} of ${entry.name}`, () => copy(entry.id, 'secret', what));
+  copyButton.classList.add('quick-copy');
+  return copyButton;
+}
+
+function renderBackupStatus() {
+  const last = Number(localStorage.getItem('lastBackup')) || 0;
+  const changed = state.entries.some((e) => e.updated > last);
+  $('backup-status').textContent = !state.entries.length ? ''
+    : !last ? 'No backup made yet'
+      : changed ? `Changes since ${daysAgo(last)}` : `Backed up ${daysAgo(last)}`;
+  $('backup').classList.toggle('due', Boolean(state.entries.length && (!last || changed)));
 }
 
 function renderList() {
@@ -215,7 +273,8 @@ function renderList() {
       el('span', { class: 'avatar', 'aria-hidden': 'true' }, [...e.name][0] ?? '?'),
       el('span', { class: 'item-text' },
         el('strong', {}, e.name),
-        el('small', {}, e.kind === 'password' ? e.username || e.url || 'No username' : e.variable)))));
+        el('small', {}, e.kind === 'password' ? e.username || shortUrl(e.urls[0] ?? '') || 'No username' : e.variable))),
+    e.hasSecret ? quickCopy(e) : null));
   if (!items.length) {
     items.push(el('li', { class: 'none' }, searching ? 'Nothing matches your search.' : `No ${area.title.toLowerCase()} yet.`));
   }
@@ -245,8 +304,8 @@ function row(label, valueNode, ...actions) {
     ...actions);
 }
 
-async function copy(id, field, what) {
-  const seconds = await call('copy_field', { id, field });
+async function copy(id, field, what, index = 0) {
+  const seconds = await call('copy_field', { id, field, index });
   toast(seconds ? `${what} copied. The clipboard is cleared in ${seconds} seconds.` : `${what} copied.`);
 }
 
@@ -258,17 +317,13 @@ function renderDetail() {
   const masked = '••••••••••••';
   const secret = el('div', { class: 'value mono masked', id: 'secret-value' }, entry.hasSecret ? masked : '—');
   let shown = false;
-  const reveal = iconButton('eye', 'Show', async () => {
-    const value = shown ? masked : await call('get_secret', { id: entry.id });
-    shown = !shown;
-    secret.textContent = value;
-    secret.classList.toggle('masked', !shown);
-    reveal.replaceChildren(icon(shown ? 'eyeOff' : 'eye'));
-    reveal.title = shown ? 'Hide' : 'Show';
-    reveal.setAttribute('aria-label', reveal.title);
-  });
+  const reveal = showToggle(area.secretLabel.toLowerCase(), () => !shown, async (hidden) => {
+    secret.textContent = hidden ? masked : await call('get_secret', { id: entry.id });
+    shown = !hidden;
+    secret.classList.toggle('masked', hidden);
+  }).toggle;
   reveal.id = 'reveal';
-  const copySecret = iconButton('copy', `Copy ${area.secretLabel.toLowerCase()}`, () => copy(entry.id, 'secret', area.secretLabel));
+  const copySecret = button('Copy', 'copy', { class: 'primary', 'aria-label': `Copy ${area.secretLabel.toLowerCase()}`, onclick: () => copy(entry.id, 'secret', area.secretLabel) });
   copySecret.id = 'copy-secret';
 
   const text = (value, mono) => el('div', { class: mono ? 'value mono' : 'value' }, value);
@@ -277,7 +332,13 @@ function renderDetail() {
   const rows = [
     entry.username && row(area.usernameLabel.replace(' (optional)', ''), text(entry.username), copyButton('username', 'Username')),
     row(area.secretLabel, secret, ...(entry.hasSecret ? [reveal, copySecret] : [])),
-    entry.url && row(area.urlLabel.replace(' (optional)', ''), text(entry.url), copyButton('url', 'Address')),
+    entry.urls.length > 0 && el('div', { class: 'row urls' },
+      el('div', { class: 'row-main' },
+        el('span', { class: 'label' }, entry.urls.length > 1 ? area.urlsLabel : area.urlLabel),
+        el('ul', {}, ...entry.urls.map((address, index) => el('li', {},
+          el('span', { class: 'value', title: address }, shortUrl(address)),
+          iconButton('open', `Open ${shortUrl(address)} in your browser`, () => call('open_url', { id: entry.id, index })),
+          iconButton('copy', `Copy ${shortUrl(address)}`, () => copy(entry.id, 'url', 'Address', index))))))),
     entry.kind === 'secret' && row('Name in .env file', text(entry.variable, true), copyButton('variable', 'Variable name')),
     entry.notes && row('Notes', text(entry.notes)),
   ].filter(Boolean);
@@ -296,6 +357,7 @@ async function select(id) {
   if (!(await leaveEditor())) return;
   state.selected = id;
   renderList();
+  document.querySelector('#list button[aria-current="true"]')?.focus({ preventScroll: true });
   renderDetail();
 }
 
@@ -332,6 +394,60 @@ function generate(length, symbols) {
   }
 }
 
+/** The address rows of the editor: any number, each removable. Pasting several lines fills several rows. */
+function websiteFields(area, urls) {
+  const rows = el('div', { class: 'url-rows' });
+  const inputs = () => [...rows.querySelectorAll('input')];
+  const renumber = () => {
+    const all = inputs();
+    all.forEach((node, i) => {
+      node.id = i ? `f-url-${i + 1}` : 'f-url';
+      node.setAttribute('aria-label', all.length > 1 ? `${area.urlLabel} ${i + 1}` : area.urlLabel);
+      node.nextElementSibling.setAttribute('aria-label', `Remove ${area.urlLabel.toLowerCase()} ${i + 1}`);
+      node.nextElementSibling.hidden = all.length === 1;
+    });
+    label.textContent = all.length > 1 ? area.urlsLabel : area.urlLabel;
+  };
+  const addRow = (value, after) => {
+    const node = el('input', { type: 'text', inputmode: 'url', autocomplete: 'off', spellcheck: 'false', placeholder: area.urlPlaceholder });
+    node.value = value;
+    node.addEventListener('paste', (event) => {
+      const lines = event.clipboardData.getData('text').split(/\s+/).filter(Boolean);
+      if (lines.length < 2) return;
+      event.preventDefault();
+      let last = node;
+      if (!node.value.trim()) node.value = lines.shift();
+      for (const line of lines) last = addRow(line, last);
+      last.focus();
+    });
+    const line = el('div', { class: 'with-buttons' }, node, iconButton('close', 'Remove', () => {
+      const position = inputs().indexOf(node);
+      line.remove();
+      renumber();
+      const left = inputs();
+      left[Math.min(position, left.length - 1)].focus();
+    }));
+    if (after) after.parentElement.after(line);
+    else rows.append(line);
+    renumber();
+    return node;
+  };
+  const label = el('span', {});
+  const add = button(`Add another ${area.urlLabel === 'Website' ? 'website' : 'URL'}`, 'plus', {
+    id: 'add-url',
+    class: 'link',
+    onclick: () => {
+      const empty = inputs().find((node) => !node.value.trim());
+      (empty ?? addRow('')).focus();
+    },
+  });
+  for (const url of urls.length ? urls : ['']) addRow(url);
+  return {
+    node: el('div', { class: 'field', role: 'group', 'aria-label': area.urlsLabel }, label, rows, add),
+    values: () => inputs().map((node) => node.value.trim()).filter(Boolean),
+  };
+}
+
 async function edit(id) {
   if (!(await leaveEditor())) return;
   const existing = state.entries.find((e) => e.id === id);
@@ -346,8 +462,12 @@ async function edit(id) {
   };
   const name = input('f-name', existing?.name ?? '', { placeholder: area.namePlaceholder, maxlength: '200' });
   const username = input('f-username', existing?.username ?? '');
-  const url = input('f-url', existing?.url ?? '');
-  const secret = el('textarea', { id: 'f-secret', class: 'secret-input masked', rows: '1', autocomplete: 'off', spellcheck: 'false' });
+  const websites = websiteFields(area, existing?.urls ?? []);
+  // Passwords are one line; keys and certificates can have several.
+  const multiline = kind === 'secret' || /[\r\n]/.test(secretValue);
+  const secret = el(multiline ? 'textarea' : 'input', {
+    id: 'f-secret', class: 'secret-input masked', autocomplete: 'off', spellcheck: 'false', ...(multiline ? { rows: '2' } : { type: 'text' }),
+  });
   secret.value = secretValue;
   const notes = el('textarea', { id: 'f-notes' });
   notes.value = existing?.notes ?? '';
@@ -356,12 +476,9 @@ async function edit(id) {
     el('option', { value: 'secret' }, 'Secrets'));
   kindSelect.value = kind;
 
-  const show = iconButton('eye', 'Show', () => {
-    const hidden = secret.classList.toggle('masked');
-    show.replaceChildren(icon(hidden ? 'eye' : 'eyeOff'));
-    show.title = hidden ? 'Show' : 'Hide';
-    show.setAttribute('aria-label', show.title);
-  });
+  const show = showToggle(area.secretLabel.toLowerCase(),
+    () => secret.classList.contains('masked'),
+    (hidden) => { secret.classList.toggle('masked', hidden); });
 
   const length = el('input', { type: 'range', min: '8', max: '64', value: '20', 'aria-label': 'Length' });
   const lengthText = el('span', {}, '20 characters');
@@ -370,7 +487,7 @@ async function edit(id) {
     lengthText.textContent = `${length.value} characters`;
     secret.value = generate(Number(length.value), symbols.checked);
     secret.classList.remove('masked');
-    show.replaceChildren(icon('eyeOff'));
+    show.update();
   };
   length.addEventListener('input', regenerate);
   symbols.addEventListener('change', regenerate);
@@ -391,7 +508,7 @@ async function edit(id) {
 
   const error = el('p', { class: 'error', role: 'alert' });
   const field = (label, control) => el('label', { class: 'field' }, el('span', {}, label), control);
-  const snapshot = () => JSON.stringify([kindSelect.value, name.value, username.value, secret.value, url.value, notes.value]);
+  const snapshot = () => JSON.stringify([kindSelect.value, name.value, username.value, secret.value, websites.values(), notes.value]);
   const initial = snapshot();
 
   const form = el('form', {
@@ -409,7 +526,7 @@ async function edit(id) {
           kind: kindSelect.value,
           name: name.value,
           username: username.value,
-          url: url.value,
+          urls: websites.values(),
           secret: secret.value,
           notes: notes.value,
         },
@@ -427,13 +544,13 @@ async function edit(id) {
     field(area.usernameLabel, username),
     el('div', { class: 'field' },
       el('span', {}, area.secretLabel),
-      el('div', { class: 'with-buttons' }, secret, show, dice)),
+      el('div', { class: 'with-buttons' }, secret, show.toggle, dice)),
     generator,
-    field(area.urlLabel, url),
+    websites.node,
     field('Notes', notes),
     existing ? field('Area', kindSelect) : null,
     error,
-    el('div', { class: 'actions' },
+    el('div', { class: 'actions sticky' },
       button('Cancel', null, { id: 'cancel', onclick: cancelEdit }),
       el('button', { type: 'submit', class: 'primary', id: 'save' }, 'Save')));
   secret.setAttribute('aria-label', area.secretLabel);
@@ -476,6 +593,7 @@ async function switchArea(area) {
 
 async function refresh() {
   state.entries = await call('list_entries');
+  renderBackupStatus();
   renderList();
   renderDetail();
 }
@@ -489,7 +607,10 @@ async function backUp() {
     repeat: true,
     submit: (password) => invoke('export_backup', { password }),
   });
-  if (saved) toast('Backup saved.');
+  if (!saved) return;
+  localStorage.setItem('lastBackup', String(Date.now()));
+  renderBackupStatus();
+  toast('Backup saved.');
 }
 
 async function restore() {
@@ -644,6 +765,18 @@ addEventListener('contextmenu', (event) => {
   if (!event.target.closest('input, textarea')) event.preventDefault();
 });
 
+/** Arrow keys move through the list; Down in the search box enters it. */
+function listKeys(event) {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  if (!step) return;
+  const buttons = [...document.querySelectorAll('#list button[data-id]')];
+  const at = buttons.indexOf(document.activeElement.closest('li')?.querySelector('button[data-id]'));
+  if (at < 0 && step < 0) return;
+  event.preventDefault();
+  if (at === 0 && step < 0) $('search').focus();
+  else buttons[at + step]?.focus();
+}
+
 async function start() {
   applyTheme();
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
@@ -653,6 +786,8 @@ async function start() {
   $('area-secret').addEventListener('click', () => switchArea('secret'));
   $('new-entry').addEventListener('click', () => edit(null));
   $('search').addEventListener('input', renderList);
+  $('search').addEventListener('keydown', listKeys);
+  $('list').addEventListener('keydown', listKeys);
   $('elsewhere').addEventListener('click', () => switchArea(state.area === 'password' ? 'secret' : 'password'));
   $('backup').addEventListener('click', backUp);
   $('restore').addEventListener('click', restore);

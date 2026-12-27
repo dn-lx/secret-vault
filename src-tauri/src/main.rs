@@ -70,7 +70,7 @@ struct Summary {
     kind: &'static str,
     name: String,
     username: String,
-    url: String,
+    urls: Vec<String>,
     notes: String,
     variable: String,
     has_secret: bool,
@@ -88,7 +88,7 @@ struct EntryInput {
     #[serde(default)]
     username: String,
     #[serde(default)]
-    url: String,
+    urls: Vec<String>,
     secret: String,
     #[serde(default)]
     notes: String,
@@ -175,7 +175,7 @@ fn list_entries(shared: State<'_, Shared>) -> Result<Vec<Summary>, String> {
             kind: if e.kind == vault::PASSWORD { "password" } else { "secret" },
             name: e.name.clone(),
             username: e.username.clone(),
-            url: e.url.clone(),
+            urls: e.urls(),
             notes: e.notes.clone(),
             variable: envfile::variable_name(&e.name),
             has_secret: !e.secret.is_empty(),
@@ -194,16 +194,17 @@ fn get_secret(shared: State<'_, Shared>, id: String) -> Result<String, String> {
 #[tauri::command]
 fn save_entry(shared: State<'_, Shared>, entry: EntryInput) -> Result<String, String> {
     let kind = if entry.kind == "password" { vault::PASSWORD } else { vault::SECRET };
-    shared.lock().open_vault()?.save_entry(Entry {
+    let mut saved = Entry {
         id: entry.id,
         kind: kind.into(),
         name: entry.name,
         username: entry.username,
-        url: entry.url,
         secret: entry.secret,
         notes: entry.notes,
-        updated: 0,
-    })
+        ..Entry::default()
+    };
+    saved.set_urls(entry.urls);
+    shared.lock().open_vault()?.save_entry(saved)
 }
 
 #[tauri::command]
@@ -211,9 +212,37 @@ fn delete_entry(shared: State<'_, Shared>, id: String) -> Result<(), String> {
     shared.lock().open_vault()?.delete(&id)
 }
 
+fn url_at(entry: &Entry, index: usize) -> Result<String, String> {
+    entry.urls().into_iter().nth(index).ok_or_else(|| "That address no longer exists.".into())
+}
+
+/// The address to hand to the browser. Only web addresses pass: anything else could start a program.
+fn web_address(url: &str) -> Result<String, String> {
+    let lower = url.to_ascii_lowercase();
+    let full = if lower.starts_with("https://") || lower.starts_with("http://") {
+        url.to_string()
+    } else if url.contains("://") {
+        return Err("Only web addresses (http or https) can be opened.".into());
+    } else {
+        format!("https://{url}")
+    };
+    if full.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\\' | '<' | '>')) {
+        return Err("This is not a valid web address.".into());
+    }
+    Ok(full)
+}
+
+/// Opens a saved address in the default browser. The page names an entry, never an address of its own.
+#[tauri::command]
+async fn open_url(window: WebviewWindow, shared: State<'_, Shared>, id: String, index: usize) -> Result<(), String> {
+    let address = web_address(&url_at(shared.lock().open_vault()?.find(&id)?, index)?)?;
+    let owner = handle_of(&window)?;
+    blocking(move || win::open_in_browser(owner, &address)).await?
+}
+
 /// Copies one field of an entry. A secret is cleared from the clipboard after a short time.
 #[tauri::command]
-fn copy_field(app: AppHandle, window: WebviewWindow, shared: State<'_, Shared>, id: String, field: String) -> Result<u64, String> {
+fn copy_field(app: AppHandle, window: WebviewWindow, shared: State<'_, Shared>, id: String, field: String, index: Option<usize>) -> Result<u64, String> {
     let owner = handle_of(&window)?;
     let (value, sensitive) = {
         let mut inner = shared.lock();
@@ -221,7 +250,7 @@ fn copy_field(app: AppHandle, window: WebviewWindow, shared: State<'_, Shared>, 
         match field.as_str() {
             "secret" => (entry.secret.clone(), true),
             "username" => (entry.username.clone(), false),
-            "url" => (entry.url.clone(), false),
+            "url" => (url_at(entry, index.unwrap_or(0))?, false),
             "variable" => (envfile::variable_name(&entry.name), false),
             _ => return Err("Unknown field.".into()),
         }
@@ -394,6 +423,7 @@ fn main() {
             save_entry,
             delete_entry,
             copy_field,
+            open_url,
             export_backup,
             pick_backup,
             restore_backup,
@@ -418,4 +448,20 @@ fn main() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::web_address;
+
+    #[test]
+    fn only_web_addresses_can_be_opened() {
+        assert_eq!(web_address("https://a.test/x?y=1").unwrap(), "https://a.test/x?y=1");
+        assert_eq!(web_address("HTTP://a.test").unwrap(), "HTTP://a.test");
+        assert_eq!(web_address("a.test").unwrap(), "https://a.test");
+        assert_eq!(web_address("javascript:alert(1)").unwrap(), "https://javascript:alert(1)");
+        for bad in ["file:///c:/windows/notepad.exe", "ms-settings://x", "https://a.test\" --flag", "a b", "c:\\x.exe"] {
+            assert!(web_address(bad).is_err(), "{bad} was accepted");
+        }
+    }
 }

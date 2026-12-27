@@ -39,12 +39,36 @@ pub struct Entry {
     pub username: String,
     #[serde(deserialize_with = "null_as_default")]
     pub url: String,
+    /// Further addresses. The first one stays in `url`, so version 1.0 can still read the file.
+    #[serde(deserialize_with = "null_as_default", skip_serializing_if = "Vec::is_empty")]
+    pub more_urls: Vec<String>,
     #[serde(deserialize_with = "null_as_default")]
     pub secret: String,
     #[serde(deserialize_with = "null_as_default")]
     pub notes: String,
     /// Time of the last change in .NET ticks; used to merge backups.
     pub updated: i64,
+}
+
+impl Entry {
+    /// All addresses of the entry, the main one first.
+    pub fn urls(&self) -> Vec<String> {
+        std::iter::once(&self.url).chain(&self.more_urls).filter(|u| !u.is_empty()).cloned().collect()
+    }
+
+    /// Trims the addresses and drops empty and repeated ones.
+    pub fn set_urls(&mut self, urls: Vec<String>) {
+        let mut kept: Vec<String> = Vec::new();
+        for url in urls {
+            let url = url.trim();
+            if !url.is_empty() && !kept.iter().any(|k| k == url) {
+                kept.push(url.to_string());
+            }
+        }
+        let mut kept = kept.into_iter();
+        self.url = kept.next().unwrap_or_default();
+        self.more_urls = kept.collect();
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
@@ -96,7 +120,8 @@ fn normalize(mut e: Entry) -> Result<Entry, String> {
         e.kind = SECRET.to_string();
     }
     e.username = e.username.trim().to_string();
-    e.url = e.url.trim().to_string();
+    let urls = std::iter::once(std::mem::take(&mut e.url)).chain(std::mem::take(&mut e.more_urls)).collect();
+    e.set_urls(urls);
     Ok(e)
 }
 
@@ -313,6 +338,29 @@ pub mod tests {
         assert_eq!(e.secret, "päss\"wörd'\n🔑");
         assert_eq!(e.url, "https://example.test");
         assert_eq!(e.notes, "line1\nline2");
+    }
+
+    #[test]
+    fn several_websites_are_kept_in_order_without_blanks_or_repeats() {
+        let dir = TempDir::new();
+        let mut vault = Vault::open(&dir.0).unwrap();
+        let mut e = entry("Shop", "1");
+        e.url = "  ".into();
+        e.more_urls = vec![" https://a.test ".into(), "".into(), "https://b.test".into(), "https://a.test".into()];
+        let id = vault.save_entry(e).unwrap();
+        let reopened = Vault::open(&dir.0).unwrap();
+        let saved = reopened.find(&id).unwrap();
+        assert_eq!(saved.url, "https://a.test");
+        assert_eq!(saved.urls(), ["https://a.test", "https://b.test"]);
+    }
+
+    #[test]
+    fn one_website_is_stored_as_in_version_1_0() {
+        let mut data = VaultData::empty();
+        data.entries.push(Entry { url: "https://a.test".into(), ..entry("A", "1") });
+        let json = String::from_utf8(data.to_json().unwrap()).unwrap();
+        assert!(json.contains(r#""Url":"https://a.test""#));
+        assert!(!json.contains("MoreUrls"));
     }
 
     #[test]
