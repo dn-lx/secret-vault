@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main, store-package]
+    branches: [main]
     tags: ['v*']
   pull_request:
 
