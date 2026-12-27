@@ -53,35 +53,31 @@ $private = "$env:LOCALAPPDATA\Packages\$($installed.PackageFamilyName)\LocalCach
 Expand-Archive $Zip "$work\portable" -Force
 $exe = "$work\portable\secret-vault.exe"
 
-function Show-Files { Write-Host "   normal place: $(Test-Path $normal)  private place: $(Test-Path $private)" }
-function Get-Names { $list = $args; Invoke-Tool { node tests\storage.mjs @list } }
+function Assert-Equal($What, $Expected, $Actual) {
+    if ("$Actual" -ne "$Expected") { throw "FAILED: $What. Expected '$Expected', got '$Actual'." }
+    Write-Host "  ok  $What"
+}
+function Assert-Files($What, $InNormal, $InPrivate) { Assert-Equal $What "$InNormal $InPrivate" "$(Test-Path $normal) $(Test-Path $private)" }
+function Assert-Names($What, $Expected) { $list = $args; Assert-Equal $What $Expected (Invoke-Tool { node tests\storage.mjs @list }) }
 
 Write-Host '== All window checks inside the package'
 node tests\e2e.mjs --package $app
-if ($LASTEXITCODE -ne 0) {
-    # DIAG
-    $id = & tests\activate.ps1 -App $app; Start-Sleep 8; "pid $id"
-    Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'secret-vault|msedgewebview2' } | Select-Object ProcessId, Name, CommandLine | Format-List | Out-Host
-    Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-5) } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'secret-vault' } | Select-Object -First 4 TimeCreated, Message | Format-List | Out-Host
-    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-    $b = [Windows.Forms.SystemInformation]::VirtualScreen; $m = New-Object Drawing.Bitmap $b.Width, $b.Height
-    [Drawing.Graphics]::FromImage($m).CopyFromScreen(0, 0, 0, 0, $m.Size); $m.Save("$work\screen.png")
-    throw 'Window checks failed.'
-}
+if ($LASTEXITCODE -ne 0) { throw 'Window checks failed.' }
 
+# Where the vault lives: a new user gets a private copy that goes away with the app,
+# someone who already has the setup version keeps using that vault.
 Write-Host '== New user'
-Write-Host "add: $(Get-Names --package $app --add 'Store entry')"; Show-Files
-Write-Host '== Update'
+Assert-Names 'saves an entry' 'Store entry' --package $app --add 'Store entry'
+Assert-Files 'in the package''s private folder' $false $true
 Add-AppxPackage $second
-Write-Host "version $((Get-AppxPackage $identity.Name).Version): $(Get-Names --package $app)"; Show-Files
-Write-Host '== Uninstall'
-Get-AppxPackage $identity.Name | Remove-AppxPackage; Show-Files
+Assert-Names 'entries survive an update' 'Store entry' --package $app
+Get-AppxPackage $identity.Name | Remove-AppxPackage
+Assert-Files 'uninstalling removes the vault' $false $false
 
 Write-Host '== User of the setup version'
-Write-Host "setup version adds: $(Get-Names $exe --add 'Desktop entry')"; Show-Files
+Assert-Names 'the setup version saves an entry' 'Desktop entry' $exe --add 'Desktop entry'
 Add-AppxPackage $first
-Write-Host "Store version sees: $(Get-Names --package $app)"
-Write-Host "Store version adds: $(Get-Names --package $app --add 'Later entry')"; Show-Files
-Write-Host "setup version sees: $(Get-Names $exe)"
-Get-AppxPackage $identity.Name | Remove-AppxPackage; Show-Files
-Write-Host "setup version after uninstall of the Store version: $(Get-Names $exe)"
+Assert-Names 'the Store version opens the same vault' 'Desktop entry|Later entry' --package $app --add 'Later entry'
+Assert-Names 'the setup version sees the change' 'Desktop entry|Later entry' $exe
+Get-AppxPackage $identity.Name | Remove-AppxPackage
+Assert-Names 'uninstalling the Store version keeps that vault' 'Desktop entry|Later entry' $exe

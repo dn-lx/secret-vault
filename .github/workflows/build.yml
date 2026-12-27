@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, store-package]
     tags: ['v*']
   pull_request:
 
@@ -31,9 +31,26 @@ jobs:
           name: secret-vault
           path: dist/
 
+  store-package:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v5
+        with:
+          name: secret-vault
+          path: dist
+      - name: Install, update and uninstall the Store package
+        shell: powershell
+        run: ./tests/store-package.ps1
+
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [build, store-package]
     runs-on: windows-latest
     permissions:
       contents: write

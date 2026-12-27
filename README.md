@@ -101,7 +101,7 @@ scripts/      build and MSIX packaging
 docs/         website, release notes, privacy policy, Microsoft Store guide
 ```
 
-Publishing to the Microsoft Store: see [docs/STORE-SUBMISSION.md](docs/STORE-SUBMISSION.md). Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
+Publishing to the Microsoft Store: see [docs/STORE-SUBMISSION.md](docs/STORE-SUBMISSION.md) and [docs/STORE-LISTING.md](docs/STORE-LISTING.md). Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
