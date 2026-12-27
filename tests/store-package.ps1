@@ -1,5 +1,5 @@
 # Installs the Store package on a throwaway machine and tests it there.
-# It trusts a temporary certificate and changes the user's environment, so it does not run on a normal PC.
+# It trusts a temporary certificate and sets a WebView2 policy, so it does not run on a normal PC.
 param(
     [string]$Msix = 'dist\SecretVault-unsigned.msix',
     [string]$Zip = 'dist\SecretVault-portable.zip'
@@ -37,7 +37,10 @@ $file = "$work\unpacked\AppxManifest.xml"
 Invoke-Tool { & "$sdk\makeappx.exe" pack /o /d "$work\unpacked" /p $second } | Out-Null
 foreach ($package in $first, $second) { Invoke-Tool { & "$sdk\signtool.exe" sign /fd SHA256 /sha1 $cert.Thumbprint $package } | Out-Null }
 
-[Environment]::SetEnvironmentVariable('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', '--remote-debugging-port=9347', 'User')
+# A package does not get this script's environment, so WebView2 takes the debugging port from its policy.
+$policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+New-Item -Force $policy | Out-Null
+Set-ItemProperty $policy -Name 'secret-vault.exe' -Value '--remote-debugging-port=9347'
 $env:E2E_DIR = $work   # outside AppData, which Windows redirects for packages
 
 Write-Host '== Install'
@@ -51,11 +54,20 @@ Expand-Archive $Zip "$work\portable" -Force
 $exe = "$work\portable\secret-vault.exe"
 
 function Show-Files { Write-Host "   normal place: $(Test-Path $normal)  private place: $(Test-Path $private)" }
-function Get-Names { Invoke-Tool { node tests\storage.mjs @args } }
+function Get-Names { $list = $args; Invoke-Tool { node tests\storage.mjs @list } }
 
 Write-Host '== All window checks inside the package'
 node tests\e2e.mjs --package $app
-if ($LASTEXITCODE -ne 0) { throw 'Window checks failed.' }
+if ($LASTEXITCODE -ne 0) {
+    # DIAG
+    $id = & tests\activate.ps1 -App $app; Start-Sleep 8; "pid $id"
+    Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'secret-vault|msedgewebview2' } | Select-Object ProcessId, Name, CommandLine | Format-List | Out-Host
+    Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-5) } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'secret-vault' } | Select-Object -First 4 TimeCreated, Message | Format-List | Out-Host
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $b = [Windows.Forms.SystemInformation]::VirtualScreen; $m = New-Object Drawing.Bitmap $b.Width, $b.Height
+    [Drawing.Graphics]::FromImage($m).CopyFromScreen(0, 0, 0, 0, $m.Size); $m.Save("$work\screen.png")
+    throw 'Window checks failed.'
+}
 
 Write-Host '== New user'
 Write-Host "add: $(Get-Names --package $app --add 'Store entry')"; Show-Files

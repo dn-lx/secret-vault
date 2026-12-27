@@ -15,7 +15,7 @@ export function send(method, params = {}) {
   return new Promise((resolve, reject) => waiting.set(id, { resolve, reject }));
 }
 
-/** target: { exe } or { packageApp }. A package takes its WebView2 settings from the user's environment (tests/store-package.ps1). */
+/** target: { exe } or { packageApp }. A package takes its WebView2 settings from a policy (tests/store-package.ps1). */
 export async function start(target, args = [], webviewDir) {
   if (target.packageApp) {
     const script = fileURLToPath(new URL('./activate.ps1', import.meta.url));
