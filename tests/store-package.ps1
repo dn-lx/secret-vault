@@ -69,7 +69,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Window checks failed.' }
 Write-Host '== New user'
 Assert-Names 'saves an entry' 'Store entry' --package $app --add 'Store entry'
 Assert-Files 'in the package''s private folder' $false $true
-Add-AppxPackage $second
+Add-AppxPackage $second -ForceApplicationShutdown   # WebView2 may still be closing
 Assert-Names 'entries survive an update' 'Store entry' --package $app
 Get-AppxPackage $identity.Name | Remove-AppxPackage
 Assert-Files 'uninstalling removes the vault' $false $false
