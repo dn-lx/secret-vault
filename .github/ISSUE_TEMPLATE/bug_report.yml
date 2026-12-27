@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in Secret Vault does not work
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. Do not include passwords, keys, vault or backup files, your email address or screenshots that show them.
+        For a security problem, follow [SECURITY.md](https://github.com/dn-lx/secret-vault/blob/main/SECURITY.md) instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Secret Vault version
+      description: It is at the bottom left of the window.
+      placeholder: 1.1.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Press Windows + R, type winver and press Enter.
+      placeholder: Windows 11 25H2, build 26200
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where is the problem?
+      options:
+        - Installing, updating or uninstalling
+        - Opening the vault or Windows Hello
+        - Passwords or Secrets
+        - Copying or the clipboard
+        - Backup, restore or .env export
+        - Something else
+    validations:
+      required: true
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Private data
+      options:
+        - label: I checked that this report contains no passwords, keys or other private data.
+          required: true

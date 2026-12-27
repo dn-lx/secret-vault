@@ -2,7 +2,7 @@
 
 Keep your passwords and API keys on your own PC, encrypted. No account, no server, no network access.
 
-[**Download the latest version**](https://github.com/dn-lx/secret-vault/releases/latest) · Windows 10 and 11
+[**Download the latest version**](https://github.com/dn-lx/secret-vault/releases/latest) · [Website](https://dn-lx.github.io/secret-vault/) · Windows 10 and 11
 
 ![Passwords area](docs/screenshots/passwords.png)
 
@@ -60,7 +60,7 @@ Your vault is `%APPDATA%\SecretVault\vault.dat`, encrypted with the Windows Data
 - An exported `.env` file is plain text. Delete it when you are done.
 - The app has not had an independent security audit.
 
-Found a security problem? Please report it privately through [GitHub security advisories](https://github.com/dn-lx/secret-vault/security/advisories/new).
+Found a security problem? Please follow [SECURITY.md](SECURITY.md) and do not describe it in a public issue.
 
 ## Coming from Key Vault (the earlier preview)
 
@@ -86,7 +86,7 @@ To try the app without touching your real vault: `secret-vault.exe --data C:\som
 
 ## Releasing a new version
 
-1. Set the version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`; update `docs/RELEASE-NOTES.md`.
+1. Set the version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`; update `docs/RELEASE-NOTES.md` and `CHANGELOG.md`.
 2. Commit, then `git tag v1.1.0` and `git push origin main v1.1.0`.
 
 GitHub Actions tests, builds and publishes the release.
@@ -98,10 +98,10 @@ ui/           the window: HTML, CSS, JavaScript (no framework)
 src-tauri/    Rust: encryption, storage, backup, clipboard, Windows Hello
 tests/        end-to-end test and compatibility fixture
 scripts/      build and MSIX packaging
-docs/         release notes, privacy policy, Microsoft Store guide
+docs/         website, release notes, privacy policy, Microsoft Store guide
 ```
 
-Publishing to the Microsoft Store: see [docs/STORE-SUBMISSION.md](docs/STORE-SUBMISSION.md).
+Publishing to the Microsoft Store: see [docs/STORE-SUBMISSION.md](docs/STORE-SUBMISSION.md). Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
