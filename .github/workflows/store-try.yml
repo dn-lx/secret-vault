@@ -1,0 +1,33 @@
+name: Store package try
+on: { push: { branches: [store-package] } }
+permissions: { contents: read }
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - run: gh release download v1.1.0 -D dist
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - shell: powershell
+        run: ./tests/store-package.ps1
+  certification-kit:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - run: gh release download v1.1.0 -R dn-lx/secret-vault -D dist
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - shell: powershell
+        run: |
+          $kit = 'C:\Program Files (x86)\Windows Kits\10\App Certification Kit\appcert.exe'
+          Test-Path $kit
+          & $kit reset
+          & $kit test -appxpackagepath "$PWD\dist\SecretVault-unsigned.msix" -reportoutputpath "$PWD\report.xml"
+          [xml]$r = Get-Content report.xml
+          "Overall: $($r.REPORT.OVERALL_RESULT)"
+          $r.SelectNodes('//TEST') | ForEach-Object { "$($_.RESULT.InnerText)  $($_.NAME)  $(($_.MESSAGES.MESSAGE | ForEach-Object TEXT) -join ' / ')" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: wack, path: report.xml }

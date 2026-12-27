@@ -1,85 +1,25 @@
 // End-to-end test: starts the built app on a throwaway data folder and drives its window
 // through the WebView2 debugging protocol. All values are made up.
-// Usage: node tests/e2e.mjs [path\to\secret-vault.exe] [--screenshots <folder>]
+// Usage: node tests/e2e.mjs [path\to\secret-vault.exe | --package <app id>] [--screenshots <folder>]
 // Note: the copy test writes a fake value to the clipboard.
 
-import { spawn, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { start as startApp, stop, send, js, until, click, type, text, names, exists, addEntry, sleep, pageErrors } from './window.mjs';
 
 const args = process.argv.slice(2);
 const shotIndex = args.indexOf('--screenshots');
 const shotDir = shotIndex >= 0 ? resolve(args.splice(shotIndex, 2)[1]) : null;
+const packageIndex = args.indexOf('--package');
+const packageApp = packageIndex >= 0 ? args.splice(packageIndex, 2)[1] : null;
 const exe = resolve(args[0] ?? 'src-tauri/target/release/secret-vault.exe');
-const port = 9347;
-const work = mkdtempSync(join(tmpdir(), 'secret-vault-e2e-'));
+const work = mkdtempSync(join(process.env.E2E_DIR ?? tmpdir(), 'secret-vault-e2e-'));
 const dataDir = join(work, 'data');
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let app, socket, nextId = 0, passed = 0;
-const waiting = new Map();
-const pageErrors = [];
-
-function send(method, params = {}) {
-  const id = ++nextId;
-  socket.send(JSON.stringify({ id, method, params }));
-  return new Promise((resolve, reject) => waiting.set(id, { resolve, reject }));
-}
-
-async function start() {
-  app = spawn(exe, ['--data', dataDir], {
-    env: {
-      ...process.env,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
-      WEBVIEW2_USER_DATA_FOLDER: join(work, 'webview'),
-    },
-    stdio: 'ignore',
-  });
-  let page;
-  for (let i = 0; i < 100 && !page; i++) {
-    await sleep(200);
-    try {
-      const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-      page = targets.find((t) => t.type === 'page' && t.url.includes('tauri.localhost'));
-    } catch { /* not listening yet */ }
-  }
-  if (!page) throw new Error('The app window did not appear.');
-  socket = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((r, j) => { socket.onopen = r; socket.onerror = j; });
-  socket.onmessage = ({ data }) => {
-    const message = JSON.parse(data);
-    if (message.method === 'Runtime.exceptionThrown') pageErrors.push(message.params.exceptionDetails.exception?.description);
-    if (message.method === 'Log.entryAdded' && message.params.entry.level === 'error') pageErrors.push(message.params.entry.text);
-    const call = waiting.get(message.id);
-    if (!call) return;
-    waiting.delete(message.id);
-    message.error ? call.reject(new Error(message.error.message)) : call.resolve(message.result);
-  };
-  await send('Runtime.enable');
-  await send('Log.enable');
-  await until(`document.getElementById('app') && !document.getElementById('app').hidden`, 'vault is shown');
-}
-
-async function stop() {
-  socket?.close();
-  app?.kill();
-  await sleep(1200);
-}
-
-async function js(expression) {
-  const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-  if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? 'script failed');
-  return result.result.value;
-}
-
-async function until(expression, what) {
-  for (let i = 0; i < 60; i++) {
-    if (await js(`Boolean(${expression})`)) return;
-    await sleep(100);
-  }
-  throw new Error(`Timed out waiting: ${what}`);
-}
+let passed = 0;
+const start = () => startApp(packageApp ? { packageApp } : { exe }, ['--data', dataDir], join(work, 'webview'));
 
 function check(condition, what) {
   if (!condition) throw new Error(`FAILED: ${what}`);
@@ -88,23 +28,6 @@ function check(condition, what) {
 }
 
 const q = JSON.stringify;
-const click = (selector) => js(`document.querySelector(${q(selector)}).click()`);
-const type = (selector, value) => js(`(() => { const e = document.querySelector(${q(selector)}); e.value = ${q(value)}; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-const text = (selector) => js(`document.querySelector(${q(selector)})?.textContent ?? ''`);
-const names = () => js(`[...document.querySelectorAll('#list strong')].map((e) => e.textContent)`);
-const exists = (selector) => js(`Boolean(document.querySelector(${q(selector)}))`);
-
-async function addEntry({ name, username = '', secret, url = '', notes = '' }) {
-  await click('#new-entry');
-  await until(`document.querySelector('#f-name')`, 'editor opens');
-  await type('#f-name', name);
-  await type('#f-username', username);
-  await type('#f-secret', secret);
-  await type('#f-url', url);
-  await type('#f-notes', notes);
-  await click('#save');
-  await until(`document.querySelector('.detail-header h2')?.textContent === ${q(name)}`, `"${name}" is saved`);
-}
 
 async function screenshot(name) {
   if (!shotDir) return;
@@ -118,7 +41,7 @@ async function screenshot(name) {
 const clipboard = () => execFileSync('powershell', ['-NoProfile', '-Command', 'Get-Clipboard -Raw'], { encoding: 'utf8' }).trim();
 
 try {
-  if (!existsSync(exe)) throw new Error(`Build the app first; not found: ${exe}`);
+  if (!packageApp && !existsSync(exe)) throw new Error(`Build the app first; not found: ${exe}`);
   await start();
   await js(`localStorage.setItem('theme', 'light'); document.documentElement.dataset.theme = 'light'`);
 
