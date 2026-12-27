@@ -15,9 +15,9 @@ Several websites per login, and a tidier window.
 
 | File | Use it for |
 |---|---|
-| **SecretVault-1.1.0-setup.exe** | Normal installation (recommended). Installs for your user, no administrator rights needed. |
-| SecretVault-1.1.0-portable.zip | Running without installing. |
-| SecretVault-1.1.0-unsigned.msix | Microsoft Store submission only; it cannot be installed by double-clicking. |
+| **SecretVault-setup.exe** | Normal installation (recommended). Installs for your user, no administrator rights needed. |
+| SecretVault-portable.zip | Running without installing. |
+| SecretVault-unsigned.msix | Microsoft Store submission only; it cannot be installed by double-clicking. |
 | SHA256SUMS.txt | Checksums of the files above. |
 
 The app is **not code-signed**, so Windows SmartScreen shows "Windows protected your PC". Click **More info → Run anyway**.

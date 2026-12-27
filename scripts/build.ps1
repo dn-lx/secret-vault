@@ -42,12 +42,12 @@ Get-ChildItem $dist -File | Where-Object { $_.Name -like 'SecretVault-*' -or $_.
 
 $setup = Get-ChildItem "$release\bundle\nsis\*_$($version)_x64-setup.exe" | Select-Object -First 1
 if (-not $setup) { throw 'Installer not found.' }
-Copy-Item $setup.FullName "$dist\SecretVault-$version-setup.exe"
+Copy-Item $setup.FullName "$dist\SecretVault-setup.exe"
 
 Write-Host '== Portable zip'
 Copy-Item "$release\secret-vault.exe" $stage
 Copy-Item docs\TESTER-README.txt "$stage\READ ME FIRST.txt"
-Compress-Archive -Path "$stage\secret-vault.exe", "$stage\READ ME FIRST.txt" -DestinationPath "$dist\SecretVault-$version-portable.zip"
+Compress-Archive -Path "$stage\secret-vault.exe", "$stage\READ ME FIRST.txt" -DestinationPath "$dist\SecretVault-portable.zip"
 
 Write-Host '== MSIX (for the Microsoft Store)'
 $manifest = Get-Content packaging\AppxManifest.xml -Raw -Encoding UTF8
@@ -55,7 +55,7 @@ $values = @{ DisplayName = $DisplayName; IdentityName = $IdentityName; Publisher
 foreach ($key in $values.Keys) { $manifest = $manifest.Replace("{$key}", [System.Security.SecurityElement]::Escape($values[$key])) }
 Set-Content -Path "$stage\AppxManifest.xml" -Value $manifest -Encoding utf8
 $icons = Join-Path $root 'src-tauri\icons'
-& (Join-Path $PSScriptRoot 'pack-msix.ps1') -Output "$dist\SecretVault-$version-unsigned.msix" -Manifest "$stage\AppxManifest.xml" -Files @{
+& (Join-Path $PSScriptRoot 'pack-msix.ps1') -Output "$dist\SecretVault-unsigned.msix" -Manifest "$stage\AppxManifest.xml" -Files @{
     'secret-vault.exe'             = "$release\secret-vault.exe"
     'Assets\StoreLogo.png'         = "$icons\StoreLogo.png"
     'Assets\Square44x44Logo.png'   = "$icons\Square44x44Logo.png"

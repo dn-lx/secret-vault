@@ -22,7 +22,7 @@ Keep your passwords and API keys on your own PC, encrypted. No account, no serve
 
 ## Install
 
-1. Download `SecretVault-<version>-setup.exe` from [Releases](https://github.com/dn-lx/secret-vault/releases/latest).
+1. Download [SecretVault-setup.exe](https://github.com/dn-lx/secret-vault/releases/latest/download/SecretVault-setup.exe) (all files are under [Releases](https://github.com/dn-lx/secret-vault/releases/latest)).
 2. Run it. It installs for your user only; no administrator rights needed.
 3. Start **Secret Vault** from the Start menu.
 

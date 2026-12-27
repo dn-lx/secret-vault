@@ -24,7 +24,7 @@ Product → **Product management → Product identity**:
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -DisplayName "Your reserved name" -IdentityName "12345Publisher.YourApp" -Publisher "CN=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX" -PublisherDisplayName "Your publisher name"
 ```
 
-Upload `dist\SecretVault-<version>-unsigned.msix`. Unsigned is correct: the Store signs it.
+Upload `dist\SecretVault-unsigned.msix`. Unsigned is correct: the Store signs it.
 
 ## 5. Fill in the submission
 
