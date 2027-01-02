@@ -25,7 +25,14 @@ Secret Vault does not sync between devices and does not fill in passwords in you
 
 ## What's new in this version
 
-Leave empty for the first submission.
+Version 1.2.0:
+
+```text
+- Copy the username or password straight from the selected entry, with its buttons or with Ctrl+B and Ctrl+C.
+- A countdown shows when the copied value is cleared from the clipboard.
+- A copied password is cleared even if another program used the clipboard meanwhile, or while you close the app.
+- Clearer password generator, error messages and backup password rules.
+```
 
 ## Product features
 

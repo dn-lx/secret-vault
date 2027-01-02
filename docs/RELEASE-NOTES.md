@@ -1,17 +1,19 @@
-Several websites per login, and a tidier window.
+Quicker copying, and a clipboard that is reliably cleared.
 
-## New in 1.1
+## New in 1.2
 
-- **Several websites per entry.** Add as many as you need, or paste a list. Each one has its own **Open** and **Copy** button, and search finds all of them.
-- Copy a password straight from the list: point at the entry and press the copy button.
-- Save and Cancel stay visible in long forms.
-- The sidebar shows when you last made a backup and whether anything has changed since.
-- Show/Hide buttons in the backup password fields.
-- Arrow keys move through the list.
+- **Copy straight from the selected entry**, with its buttons or with Ctrl+B (username) and Ctrl+C (password).
+- **A countdown** shows when the copied value is cleared from the clipboard, and the app says when it is gone.
+- A copied password is cleared even if another program used the clipboard meanwhile, or while you close the app. Before, it could stay there.
+- Selecting part of a shown password copies just that part, and clears it like a whole one.
+- Clearer password generator, error messages next to the field, and backup password rules.
+- An empty vault and a search without results now say what to do next.
 
-**Do not go back to version 1.0 after adding several websites.** It opens the vault and backups, but keeps only the first website of an entry once it saves.
+**Do not go back to version 1.0 after adding several websites to an entry.** It opens the vault and backups, but keeps only the first website of an entry once it saves.
 
 ## Download
+
+The [Microsoft Store version](https://apps.microsoft.com/detail/9NXRHV8DFK1T) is signed by Microsoft and updates itself. It gets this version once Microsoft has checked it.
 
 | File | Use it for |
 |---|---|

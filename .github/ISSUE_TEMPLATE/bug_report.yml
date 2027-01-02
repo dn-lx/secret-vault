@@ -18,7 +18,7 @@ body:
     attributes:
       label: Secret Vault version
       description: It is at the bottom left of the window.
-      placeholder: 1.1.0
+      placeholder: 1.2.0
     validations:
       required: true
   - type: input

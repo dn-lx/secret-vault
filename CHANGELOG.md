@@ -2,7 +2,7 @@
 
 Dates are the release dates in UTC. Downloads are under [Releases](https://github.com/dn-lx/secret-vault/releases).
 
-## Not released yet
+## [1.2.0](https://github.com/dn-lx/secret-vault/releases/tag/v1.2.0) - 2027-01-02
 
 - Username and password can be copied straight from the selected entry, with its buttons or with Ctrl+B and Ctrl+C.
 - A countdown shows when the copied value is cleared from the clipboard, and the app says when it is gone.

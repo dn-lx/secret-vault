@@ -95,7 +95,7 @@ To try the app without touching your real vault: `secret-vault.exe --data C:\som
 ## Releasing a new version
 
 1. Set the version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`; update `docs/RELEASE-NOTES.md` and `CHANGELOG.md`.
-2. Commit, then `git tag v1.1.0` and `git push origin main v1.1.0`.
+2. Commit, then `git tag v1.2.0` and `git push origin main v1.2.0`.
 
 GitHub Actions tests, builds and publishes the release.
 
