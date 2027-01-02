@@ -6,7 +6,7 @@ use serde::Serialize;
 pub trait Clipboard {
     /// Changes whenever the clipboard changes; 0 if Windows will not say.
     fn sequence(&mut self) -> u32;
-    /// Whether the clipboard still holds the value with this fingerprint. An error if it cannot be read.
+    /// Whether the clipboard still holds the value with this fingerprint. An error if another program has it open.
     fn holds(&mut self, fingerprint: [u8; 32]) -> Result<bool, String>;
     /// Empties the clipboard if it holds that value, and says whether it did.
     fn clear_if(&mut self, fingerprint: [u8; 32]) -> Result<bool, String>;

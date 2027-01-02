@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { start as startApp, stop, send, js, until, click, type, text, names, exists, addEntry, sleep, pageErrors } from './window.mjs';
+import { start as startApp, stop, closeWhileClipboardIsHeld, send, js, until, click, type, text, names, exists, addEntry, sleep, pageErrors } from './window.mjs';
 
 const args = process.argv.slice(2);
 const shotIndex = args.indexOf('--screenshots');
@@ -429,7 +429,12 @@ try {
   await click('#list button');
   await screenshot('dark');
 
-  await stop();
+  await quiet();
+  await click('#copy-secret');
+  await until(`document.getElementById('toast').textContent.includes('copied')`, 'copy message');
+  const secretCopied = clipboard().length > 0;
+  await closeWhileClipboardIsHeld();
+  check(secretCopied && clipboard() === '', 'closing the app clears a copied secret, also when the clipboard was busy at first');
   const raw = readFileSync(join(dataDir, 'vault.dat'));
   check(!raw.includes('fake-Mail-Pass') && !raw.includes('OpenAI') && !raw.includes('sk-test'), 'the vault file on disk is encrypted');
 

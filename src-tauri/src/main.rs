@@ -514,11 +514,8 @@ fn main() {
         .run(|app, event| {
             // Do not leave a copied secret behind when the app closes.
             if let RunEvent::ExitRequested { .. } = event {
-                if let Some(window) = app.get_webview_window("main") {
-                    if let Ok(owner) = handle_of(&window) {
-                        clear_copied(&app.state::<Shared>(), owner);
-                    }
-                }
+                // The window is already gone here, and clearing does not need one.
+                clear_copied(&app.state::<Shared>(), 0);
             }
             if let RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { .. }, .. } = &event {
                 if let Some(window) = app.get_webview_window(label) {

@@ -13,7 +13,7 @@ use windows::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
 };
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::SystemInformation::GetTickCount64;
@@ -117,28 +117,26 @@ pub fn clipboard_copy(owner: isize, text: &str, sensitive: bool, written: impl F
     Ok(fingerprint(text))
 }
 
-/// Whether the open clipboard holds text with this fingerprint. An error if there is text that cannot be read.
-unsafe fn open_clipboard_holds(expected: [u8; 32]) -> Result<bool, String> {
-    if IsClipboardFormatAvailable(CF_UNICODETEXT).is_err() {
-        return Ok(false);
-    }
-    let handle = GetClipboardData(CF_UNICODETEXT).map_err(|e| e.to_string())?;
+/// Whether the open clipboard holds text with this fingerprint. Text that cannot be read is not ours:
+/// another program promised it and did not deliver.
+unsafe fn open_clipboard_holds(expected: [u8; 32]) -> bool {
+    let Ok(handle) = GetClipboardData(CF_UNICODETEXT) else { return false };
     let memory = HGLOBAL(handle.0);
     let source = GlobalLock(memory) as *const u16;
     if source.is_null() {
-        return Err("Could not read the clipboard.".into());
+        return false;
     }
     let all = std::slice::from_raw_parts(source, GlobalSize(memory) / 2);
     let length = all.iter().position(|&c| c == 0).unwrap_or(all.len());
     let text = String::from_utf16_lossy(&all[..length]);
     let _ = GlobalUnlock(memory);
-    Ok(fingerprint(&text) == expected)
+    fingerprint(&text) == expected
 }
 
 /// Empties the clipboard only if it still holds the value with this fingerprint.
 pub fn clipboard_clear_if(owner: isize, expected: [u8; 32]) -> Result<bool, String> {
     with_clipboard(owner, || unsafe {
-        if !open_clipboard_holds(expected)? {
+        if !open_clipboard_holds(expected) {
             return Ok(false);
         }
         EmptyClipboard().map_err(|e| e.to_string())?;
@@ -158,11 +156,11 @@ impl crate::watch::Clipboard for SystemClipboard<'_> {
         unsafe { GetClipboardSequenceNumber() }
     }
     fn holds(&mut self, fingerprint: [u8; 32]) -> Result<bool, String> {
-        with_clipboard(0, || unsafe { open_clipboard_holds(fingerprint) })
+        with_clipboard(0, || Ok(unsafe { open_clipboard_holds(fingerprint) }))
     }
     fn clear_if(&mut self, fingerprint: [u8; 32]) -> Result<bool, String> {
         with_clipboard(0, || unsafe {
-            if !(self.still_wanted)() || !open_clipboard_holds(fingerprint)? {
+            if !(self.still_wanted)() || !open_clipboard_holds(fingerprint) {
                 return Ok(false);
             }
             EmptyClipboard().map_err(|e| e.to_string())?;

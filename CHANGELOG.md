@@ -6,6 +6,8 @@ Dates are the release dates in UTC. Downloads are under [Releases](https://githu
 
 - Username and password can be copied straight from the selected entry, with its buttons or with Ctrl+B and Ctrl+C.
 - A countdown shows when the copied value is cleared from the clipboard, and the app says when it is gone.
+- A copied password is cleared even if another program used the clipboard meanwhile, or while you close the app.
+- Selecting part of a shown password copies just that part, and clears it like a whole one.
 - Clearer password generator, error messages next to the field, and backup password rules.
 - An empty vault and a search without results now say what to do next.
 
