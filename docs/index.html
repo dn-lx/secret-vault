@@ -67,8 +67,8 @@ footer a{display:inline-flex;align-items:center;min-height:44px}
 <section class="wrap hero">
 <h1>Your passwords stay on your PC</h1>
 <p class="soft">Secret Vault keeps passwords and API keys in one encrypted file on your own computer. There is no account and no server, and the app makes no network connections.</p>
-<a class="get" href="https://github.com/dn-lx/secret-vault/releases/latest/download/SecretVault-setup.exe">Download for Windows</a>
-<p class="fine soft">Free and open source, for Windows 10 and 11. Under 2 MB, no administrator rights needed. <a href="#warning">Windows may show a warning.</a></p>
+<a class="get" href="https://apps.microsoft.com/detail/9NXRHV8DFK1T">Get it from the Microsoft Store</a>
+<p class="fine soft">Free and open source, for Windows 10 and 11. You can also <a href="#install">use the setup file</a>.</p>
 <img class="shot" src="images/passwords.png" width="2200" height="1440" alt="The Passwords area: a list of logins, and one login with its hidden password and three websites, each with Open and Copy buttons. Made-up entries.">
 </section>
 
@@ -104,21 +104,22 @@ footer a{display:inline-flex;align-items:center;min-height:44px}
 <div>
 <h2>Install</h2>
 <ol>
-<li><a href="https://github.com/dn-lx/secret-vault/releases/latest/download/SecretVault-setup.exe">Download the setup file</a> and open it. It installs for your Windows user only.</li>
+<li>Get <a href="https://apps.microsoft.com/detail/9NXRHV8DFK1T">Secret Vault Desktop from the Microsoft Store</a>. The Store also keeps it up to date.</li>
 <li>Start Secret Vault from the Start menu.</li>
 <li>Add your first entry, then press <b>Back up</b>.</li>
 </ol>
-<p class="soft" style="margin-top:20px">Prefer not to install? Extract the <a href="https://github.com/dn-lx/secret-vault/releases/latest/download/SecretVault-portable.zip">portable version</a> and run it.</p>
-<div class="note" id="warning"><h3>If Windows shows “Windows protected your PC”</h3><p class="soft">Secret Vault is not code-signed, so Windows does not know the publisher. If you trust this project, select <b>More info</b>, then <b>Run anyway</b>. To check the file first, run <code>Get-FileHash SecretVault-setup.exe</code> in PowerShell and compare the result with <code>SHA256SUMS.txt</code> on the <a href="https://github.com/dn-lx/secret-vault/releases/latest">release page</a>. PCs with Smart App Control turned on may block the app completely.</p></div>
+<p class="soft" style="margin-top:20px">Make a backup before you uninstall the Store version: Windows deletes its vault together with the app.</p>
+<p class="soft" style="margin-top:20px">Without the Store: <a href="https://github.com/dn-lx/secret-vault/releases/latest/download/SecretVault-setup.exe">download the setup file</a> (under 2 MB) and open it. It installs for your Windows user only and needs no administrator rights. Prefer not to install? Extract the <a href="https://github.com/dn-lx/secret-vault/releases/latest/download/SecretVault-portable.zip">portable version</a> and run it.</p>
+<div class="note" id="warning"><h3>If Windows shows “Windows protected your PC”</h3><p class="soft">This concerns the setup file and the portable version only. They are not code-signed, so Windows does not know the publisher. If you trust this project, select <b>More info</b>, then <b>Run anyway</b>. To check the file first, run <code>Get-FileHash SecretVault-setup.exe</code> in PowerShell and compare the result with <code>SHA256SUMS.txt</code> on the <a href="https://github.com/dn-lx/secret-vault/releases/latest">release page</a>. PCs with Smart App Control turned on may block the app completely.</p></div>
 </div>
 <div>
 <h2>Questions</h2>
 <div style="margin-top:16px">
 <details><summary>Can I use it on my phone or sync it?</summary><p class="soft">No. It is a Windows app without sync. To move to another PC, make a backup and restore it there.</p></details>
 <details><summary>Does it fill in passwords in my browser?</summary><p class="soft">No. You copy them from the app.</p></details>
-<details><summary>How do I update it?</summary><p class="soft">Download the new setup file and run it; your entries stay. The app never goes online, so it cannot tell you about new versions. On GitHub, choose Watch, Custom, Releases to get a message.</p></details>
+<details><summary>How do I update it?</summary><p class="soft">The Microsoft Store updates the Store version. With the setup file, download the new one and run it; your entries stay. The app itself never goes online, so it cannot tell you about new versions. On GitHub, choose Watch, Custom, Releases to get a message.</p></details>
 <details><summary>What if I forget the backup password?</summary><p class="soft">It cannot be recovered. While your vault still opens on this PC, you can make a new backup.</p></details>
-<details><summary>How do I remove it?</summary><p class="soft">Uninstall it in Windows Settings under Apps. Your data stays in <code>%APPDATA%\SecretVault</code>; delete that folder to remove it too.</p></details>
+<details><summary>How do I remove it?</summary><p class="soft">Make a backup first if you want to keep your entries, then uninstall it in Windows Settings under Apps. With the Store version, Windows normally deletes your vault too. With the setup file, your data stays in <code>%APPDATA%\SecretVault</code>; delete that folder to remove it.</p></details>
 </div>
 </div>
 </div></section>
