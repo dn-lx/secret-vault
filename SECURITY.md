@@ -2,7 +2,7 @@
 
 ## Supported version
 
-Only the [latest release](https://github.com/dn-lx/secret-vault/releases/latest) gets fixes. Secret Vault makes no network connections, so it does not tell you about new versions. To hear about them, choose **Watch → Custom → Releases** on GitHub.
+Only the newest version gets fixes: the one in the [Microsoft Store](https://apps.microsoft.com/detail/9NXRHV8DFK1T) or the [latest release](https://github.com/dn-lx/secret-vault/releases/latest) on GitHub. The Store updates its version for you. The setup file and the portable version do not tell you about new versions, because Secret Vault makes no network connections. To hear about them, choose **Watch → Custom → Releases** on GitHub.
 
 ## Report a security problem
 
@@ -19,4 +19,4 @@ There is no promised response time.
 
 - The [README](README.md#security) lists what the app protects against and what it does not.
 - The app has not had an independent security audit.
-- The builds are not code-signed. `SHA256SUMS.txt` in each release finds a damaged download, not a release published by an attacker.
+- Microsoft signs the Store version. The setup file and the portable version on GitHub are not code-signed. `SHA256SUMS.txt` in each release finds a damaged download, not a release published by an attacker.
