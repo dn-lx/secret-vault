@@ -59,6 +59,14 @@ export async function stop() {
   await sleep(1200);
 }
 
+/** Closes the window as a user would, while another program holds the clipboard until the window is gone. */
+export async function closeWhileClipboardIsHeld() {
+  socket?.close();
+  const script = fileURLToPath(new URL('./close-held.ps1', import.meta.url));
+  execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Id', String(pid)], { stdio: ['ignore', 'ignore', 'pipe'] });
+  await stop();
+}
+
 export async function js(expression) {
   const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
   if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? 'script failed');

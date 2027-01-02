@@ -4,10 +4,11 @@
 mod backup;
 mod envfile;
 mod vault;
+mod watch;
 mod win;
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow};
@@ -15,6 +16,7 @@ use tauri_plugin_dialog::DialogExt;
 use vault::{Entry, MergeResult, Vault};
 
 const CLIPBOARD_SECONDS: u64 = 30;
+const CLIPBOARD_TICK: Duration = Duration::from_millis(300);
 const MAX_BACKUP_BYTES: u64 = 50 * 1024 * 1024;
 
 struct Inner {
@@ -22,7 +24,7 @@ struct Inner {
     load_error: Option<String>,
     imported: bool,
     locked: bool,
-    /// Counts secret copies, so only the latest timer clears the clipboard.
+    /// Counts secret copies, so only the latest one is watched.
     copy_number: u64,
     copied: Option<[u8; 32]>,
     /// Backup file chosen for restore. The page never supplies file paths itself.
@@ -102,6 +104,24 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
     tauri::async_runtime::spawn_blocking(work).await.map_err(|e| e.to_string())
 }
 
+/// The folder as it really is, for display only. In the Store version Windows redirects
+/// %APPDATA% to the package's private folder; the vault file shows where it ended up.
+fn shown_path(data_dir: &Path) -> String {
+    let real = std::fs::canonicalize(data_dir.join(vault::FILE_NAME))
+        .ok()
+        .and_then(|file| file.parent().map(Path::to_path_buf))
+        .or_else(|| std::fs::canonicalize(data_dir).ok());
+    plain_path(&real.as_deref().unwrap_or(data_dir).display().to_string())
+}
+
+/// Without the \\?\ prefix that canonical paths carry.
+fn plain_path(path: &str) -> String {
+    match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_string(),
+    }
+}
+
 #[tauri::command]
 async fn status(app: AppHandle, shared: State<'_, Shared>) -> Result<Status, String> {
     let hello_available = blocking(win::hello_available).await?;
@@ -113,7 +133,7 @@ async fn status(app: AppHandle, shared: State<'_, Shared>) -> Result<Status, Str
         imported: inner.imported,
         load_error: inner.load_error.clone(),
         version: app.package_info().version.to_string(),
-        data_dir: shared.data_dir.display().to_string(),
+        data_dir: shown_path(&shared.data_dir),
     })
 }
 
@@ -240,47 +260,107 @@ async fn open_url(window: WebviewWindow, shared: State<'_, Shared>, id: String, 
     blocking(move || win::open_in_browser(owner, &address)).await?
 }
 
+#[derive(Serialize)]
+struct Copied {
+    /// Until the clipboard is cleared; 0 for a value that stays.
+    seconds: u64,
+    /// Names this copy in the event that ends it.
+    copy: u64,
+}
+
+#[derive(Serialize, Clone)]
+struct ClipboardEnd {
+    copy: u64,
+    end: watch::End,
+}
+
+/// Looks at the clipboard until the deadline of a copied secret, and tells the page how it ended.
+/// Runs on its own thread, so a busy or slow clipboard does not freeze the window. A newer secret
+/// copy, or the app closing, ends the watch without an event.
+fn watch_clipboard(app: AppHandle, number: u64, mut watch: watch::Watch) {
+    let shared = app.state::<Shared>();
+    let current = || {
+        let inner = shared.lock();
+        inner.copy_number == number && inner.copied.is_some()
+    };
+    // No owner window: emptying the clipboard for one would have to wait for the main thread.
+    let mut clipboard = win::SystemClipboard { still_wanted: &current };
+    loop {
+        std::thread::sleep(CLIPBOARD_TICK);
+        if !current() {
+            return;
+        }
+        let (end, over) = match watch.tick(&mut clipboard, win::uptime_ms()) {
+            watch::Tick::Wait => continue,
+            watch::Tick::Borrowed => (Some(watch::End::Replaced), false),
+            watch::Tick::Over(end) => (end, true),
+        };
+        {
+            let mut inner = shared.lock();
+            if inner.copy_number != number {
+                return;
+            }
+            if over {
+                inner.copied = None;
+            }
+        }
+        if let Some(end) = end {
+            let _ = app.emit("clipboard-ended", ClipboardEnd { copy: number, end });
+        }
+        if over {
+            return;
+        }
+    }
+}
+
+/// The secret, or the part of it that was selected on screen.
+fn secret_or_part(secret: &str, part: Option<String>) -> Result<String, String> {
+    match part {
+        None => Ok(secret.to_string()),
+        Some(part) if !part.is_empty() && secret.contains(&part) => Ok(part),
+        Some(_) => Err("The selected text is not part of this entry.".into()),
+    }
+}
+
 /// Copies one field of an entry. A secret is cleared from the clipboard after a short time.
 #[tauri::command]
-fn copy_field(app: AppHandle, window: WebviewWindow, shared: State<'_, Shared>, id: String, field: String, index: Option<usize>) -> Result<u64, String> {
+fn copy_field(app: AppHandle, window: WebviewWindow, shared: State<'_, Shared>, id: String, field: String, index: Option<usize>, part: Option<String>) -> Result<Copied, String> {
     let owner = handle_of(&window)?;
     let (value, sensitive) = {
         let mut inner = shared.lock();
         let entry = inner.open_vault()?.find(&id)?;
         match field.as_str() {
-            "secret" => (entry.secret.clone(), true),
+            "secret" => (secret_or_part(&entry.secret, part)?, true),
             "username" => (entry.username.clone(), false),
             "url" => (url_at(entry, index.unwrap_or(0))?, false),
             "variable" => (envfile::variable_name(&entry.name), false),
             _ => return Err("Unknown field.".into()),
         }
     };
-    let fingerprint = win::clipboard_copy(owner, &value, sensitive)?;
+    let mut number = 0;
+    // Recorded while the clipboard is still open, so that an older watch cannot clear this copy.
+    let fingerprint = win::clipboard_copy(owner, &value, sensitive, |fingerprint| {
+        if sensitive {
+            let mut inner = shared.lock();
+            inner.copy_number += 1;
+            inner.copied = Some(fingerprint);
+            number = inner.copy_number;
+        }
+    })?;
     if !sensitive {
-        return Ok(0);
+        return Ok(Copied { seconds: 0, copy: 0 });
     }
-    let number = {
-        let mut inner = shared.lock();
-        inner.copy_number += 1;
-        inner.copied = Some(fingerprint);
-        inner.copy_number
-    };
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(CLIPBOARD_SECONDS));
-        let shared = app.state::<Shared>();
-        if shared.lock().copy_number != number {
-            return;
-        }
-        if clear_copied(&shared, owner) {
-            let _ = app.emit("clipboard-cleared", ());
-        }
-    });
-    Ok(CLIPBOARD_SECONDS)
+    let watch = watch::Watch::new(fingerprint, win::uptime_ms() + CLIPBOARD_SECONDS * 1000);
+    std::thread::spawn(move || watch_clipboard(app, number, watch));
+    Ok(Copied { seconds: CLIPBOARD_SECONDS, copy: number })
 }
 
-fn clear_copied(shared: &Shared, owner: isize) -> bool {
-    let copied = shared.lock().copied.take();
-    copied.is_some_and(|f| win::clipboard_clear_if(owner, f).unwrap_or(false))
+fn clear_copied(shared: &Shared, owner: isize) {
+    let Some(fingerprint) = shared.lock().copied else { return };
+    // Kept if the clipboard is held just now, so that the next attempt on the way out still clears it.
+    if win::clipboard_clear_if(owner, fingerprint).is_ok() {
+        shared.lock().copied = None;
+    }
 }
 
 /// Returns the file written, or nothing if the user cancelled the dialog.
@@ -434,11 +514,8 @@ fn main() {
         .run(|app, event| {
             // Do not leave a copied secret behind when the app closes.
             if let RunEvent::ExitRequested { .. } = event {
-                if let Some(window) = app.get_webview_window("main") {
-                    if let Ok(owner) = handle_of(&window) {
-                        clear_copied(&app.state::<Shared>(), owner);
-                    }
-                }
+                // The window is already gone here, and clearing does not need one.
+                clear_copied(&app.state::<Shared>(), 0);
             }
             if let RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { .. }, .. } = &event {
                 if let Some(window) = app.get_webview_window(label) {
@@ -452,7 +529,26 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::web_address;
+    use super::{plain_path, secret_or_part, shown_path, web_address};
+
+    #[test]
+    fn only_a_part_of_the_secret_can_be_copied_in_its_place() {
+        let part = |p: &str| secret_or_part("made-up-value", Some(p.into()));
+        assert_eq!(secret_or_part("made-up-value", None).unwrap(), "made-up-value");
+        assert_eq!(part("up-val").unwrap(), "up-val");
+        assert!(part("").is_err());
+        assert!(part("something else").is_err());
+    }
+
+    #[test]
+    fn shown_paths_have_no_long_path_prefix() {
+        assert_eq!(plain_path(r"\\?\C:\Users\demo"), r"C:\Users\demo");
+        assert_eq!(plain_path(r"\\?\UNC\server\share"), r"\\server\share");
+        assert_eq!(plain_path(r"C:\plain"), r"C:\plain");
+        let missing = std::path::Path::new(r"C:\no\such\folder");
+        assert_eq!(shown_path(missing), r"C:\no\such\folder");
+        assert!(!shown_path(&std::env::temp_dir()).starts_with(r"\\?\"));
+    }
 
     #[test]
     fn only_web_addresses_can_be_opened() {

@@ -15,12 +15,12 @@
         <span>Secret Vault</span>
       </div>
 
-      <button class="area" data-area="password" id="area-password">
+      <button class="area" data-area="password" id="area-password" title="Passwords (Ctrl+1)" aria-keyshortcuts="Control+1">
         <span class="area-icon" data-icon="lock"></span>
         <span class="area-text"><strong>Passwords</strong><small>Your logins</small></span>
         <span class="count" id="count-password">0</span>
       </button>
-      <button class="area" data-area="secret" id="area-secret">
+      <button class="area" data-area="secret" id="area-secret" title="Secrets (Ctrl+2)" aria-keyshortcuts="Control+2">
         <span class="area-icon" data-icon="braces"></span>
         <span class="area-text"><strong>Secrets</strong><small>API keys &amp; tokens</small></span>
         <span class="count" id="count-secret">0</span>
@@ -39,14 +39,19 @@
     <section class="list-pane" aria-labelledby="list-title">
       <header class="list-header">
         <h1 id="list-title">Passwords</h1>
-        <button class="primary" id="new-entry" title="New entry (Ctrl+N)"><span data-icon="plus"></span>New</button>
+        <button class="primary" id="new-entry" title="New entry (Ctrl+N)" aria-keyshortcuts="Control+N"><span data-icon="plus"></span>New</button>
       </header>
       <div class="search">
         <span data-icon="search"></span>
-        <input id="search" type="search" placeholder="Search" aria-label="Search" autocomplete="off" spellcheck="false">
+        <input id="search" type="search" placeholder="Search" aria-label="Search" title="Search (Ctrl+F)" aria-keyshortcuts="Control+F" autocomplete="off" spellcheck="false">
       </div>
       <ul id="list" class="list"></ul>
       <button id="elsewhere" class="elsewhere" hidden></button>
+      <!-- Not a live region: the countdown must not be read out every second. -->
+      <div id="clipboard" class="clipboard" hidden>
+        <p><strong id="clipboard-what"></strong><span id="clipboard-left"></span></p>
+        <progress id="clipboard-bar" aria-hidden="true"></progress>
+      </div>
     </section>
 
     <main id="detail" class="detail"></main>

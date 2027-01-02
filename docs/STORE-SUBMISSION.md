@@ -1,6 +1,6 @@
 # Publishing to the Microsoft Store
 
-The package is tested and the listing is written. What is left needs your identity and your agreement to Microsoft's terms.
+Secret Vault is in the Store since January 2027 as [Secret Vault Desktop, 9NXRHV8DFK1T](https://apps.microsoft.com/detail/9NXRHV8DFK1T). The account, the name and the identity exist, so an update needs only steps 3 to 5: raise the version, build the package with the identity values, and start a new submission in [Partner Center](https://partner.microsoft.com/dashboard/apps-and-games/overview). Steps 1 and 2 are kept for a new product.
 
 ## 1. Developer account
 
@@ -55,6 +55,6 @@ Raise the version for every update.
 
 The Windows App Certification Kit was run once by hand on 1.1.0: overall result **pass**. One test inside it, *Blocked executables*, is marked as failed because the program contains the names of Windows functions that start other programs, and of `cmd.exe`. It did not change the overall result.
 
-Not tested: Windows Hello inside the package, which needs a real PC. Try it with a private audience in Partner Center before publishing to everyone.
+Not tested: Windows Hello inside the package, which needs a real PC.
 
 The package expects the WebView2 runtime, which Windows 11 and updated Windows 10 already have.

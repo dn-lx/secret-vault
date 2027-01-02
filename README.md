@@ -2,7 +2,7 @@
 
 Keep your passwords and API keys on your own PC, encrypted. No account, no server, no network access.
 
-[**Download the latest version**](https://github.com/dn-lx/secret-vault/releases/latest) · [Website](https://dn-lx.github.io/secret-vault/) · Windows 10 and 11
+[**Get it from the Microsoft Store**](https://apps.microsoft.com/detail/9NXRHV8DFK1T) · [Setup file](https://github.com/dn-lx/secret-vault/releases/latest) · [Website](https://secret-vault.dnlx.net/) · Windows 10 and 11
 
 ![Passwords area](docs/screenshots/passwords.png)
 
@@ -22,15 +22,21 @@ Keep your passwords and API keys on your own PC, encrypted. No account, no serve
 
 ## Install
 
+**From the Microsoft Store (recommended).** Get [Secret Vault Desktop](https://apps.microsoft.com/detail/9NXRHV8DFK1T). Microsoft signs it, so Windows shows no warning, and the Store keeps it up to date.
+
+**Make a backup before you uninstall the Store version.** Windows deletes its vault together with the app. If you used the setup version first, both share the vault in `%APPDATA%\SecretVault`, and it stays.
+
+**With the setup file.**
+
 1. Download [SecretVault-setup.exe](https://github.com/dn-lx/secret-vault/releases/latest/download/SecretVault-setup.exe) (all files are under [Releases](https://github.com/dn-lx/secret-vault/releases/latest)).
 2. Run it. It installs for your user only; no administrator rights needed.
 3. Start **Secret Vault** from the Start menu.
 
 Prefer not to install? Take the `portable.zip`, extract it and run `secret-vault.exe`.
 
-**Windows will warn you.** The app is not code-signed, so SmartScreen says "Windows protected your PC": click **More info → Run anyway**. PCs with *Smart App Control* turned on may block unsigned apps completely.
+**Windows will warn you.** The setup file is not code-signed, so SmartScreen says "Windows protected your PC": click **More info → Run anyway**. PCs with *Smart App Control* turned on may block unsigned apps completely.
 
-To uninstall, use Windows Settings → Apps. Your data stays in `%APPDATA%\SecretVault`; delete that folder to remove it too.
+To uninstall the setup version, use Windows Settings → Apps. Your data stays in `%APPDATA%\SecretVault`; delete that folder to remove it too.
 
 ## Shortcuts
 
@@ -42,10 +48,12 @@ To uninstall, use Windows Settings → Apps. Your data stays in `%APPDATA%\Secre
 | Ctrl+F | Search |
 | Ctrl+1 / Ctrl+2 | Passwords / Secrets |
 | ↑ / ↓ | Move through the list |
+| Ctrl+C | Copy the password or secret of the selected entry |
+| Ctrl+B | Copy its username |
 
 ## Security
 
-Your vault is `%APPDATA%\SecretVault\vault.dat`, encrypted with the Windows Data Protection API (DPAPI). The previous version is kept as `vault.dat.bak`.
+Your vault is `%APPDATA%\SecretVault\vault.dat` (a new Store installation keeps it in the app's private folder instead), encrypted with the Windows Data Protection API (DPAPI). The previous version is kept as `vault.dat.bak`.
 
 **It only opens with your Windows account on this PC.** Make a backup before reinstalling Windows, changing PC or deleting your account. A password reset forced by an administrator can also make the data unreadable.
 
@@ -80,14 +88,14 @@ This runs the tests and writes the installer, portable zip, MSIX and checksums t
 |---|---|
 | `npm run dev` | Runs the app while developing |
 | `npm test` | Tests encryption, storage, backup and export |
-| `npm run e2e` | Drives the built app's window with made-up entries (overwrites your clipboard) |
+| `npm run e2e` | Drives the built app's window with made-up entries (overwrites your clipboard; `python tests/isolated.py node tests/e2e.mjs` leaves it alone) |
 
 To try the app without touching your real vault: `secret-vault.exe --data C:\some\empty\folder`.
 
 ## Releasing a new version
 
 1. Set the version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`; update `docs/RELEASE-NOTES.md` and `CHANGELOG.md`.
-2. Commit, then `git tag v1.1.0` and `git push origin main v1.1.0`.
+2. Commit, then `git tag v1.2.0` and `git push origin main v1.2.0`.
 
 GitHub Actions tests, builds and publishes the release.
 
@@ -101,7 +109,7 @@ scripts/      build and MSIX packaging
 docs/         website, release notes, privacy policy, Microsoft Store guide
 ```
 
-Publishing to the Microsoft Store: see [docs/STORE-SUBMISSION.md](docs/STORE-SUBMISSION.md) and [docs/STORE-LISTING.md](docs/STORE-LISTING.md). Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
+Publishing an update to the Microsoft Store: see [docs/STORE-SUBMISSION.md](docs/STORE-SUBMISSION.md) and [docs/STORE-LISTING.md](docs/STORE-LISTING.md). Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
