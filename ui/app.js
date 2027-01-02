@@ -441,9 +441,9 @@ function row(label, valueNode, ...actions) {
     ...actions);
 }
 
-async function copy(id, field, what, index = 0) {
+async function copy(id, field, what, index = 0, part) {
   const name = state.entries.find((e) => e.id === id)?.name ?? '';
-  const copied = await call('copy_field', { id, field, index });
+  const copied = await call('copy_field', { id, field, index, part });
   if (copied.seconds) {
     startCountdown(copied, what, name);
     toast(`${what} copied. The clipboard is cleared in ${copied.seconds} seconds.`, 3200, true);
@@ -970,17 +970,39 @@ addEventListener('keydown', (event) => {
     // Text fields keep the usual copy, and so does selected text, except the shown password:
     // that one must get the protected copy, which is kept out of history and cleared.
     if (event.target.closest('input, textarea, select')) return;
-    const password = key === 'c' && selectsShownSecret();
-    if (!password && (state.editing || String(getSelection()))) return;
+    if (key === 'c' && selectedSecret()) {
+      // The `copy` listener below takes it from here.
+      if (event.repeat) event.preventDefault();
+      return;
+    }
+    if (state.editing || String(getSelection())) return;
     event.preventDefault();
     if (!event.repeat) copyByKey(key === 'c' ? 'secret' : 'username', event.target);
   }
 });
 
-function selectsShownSecret() {
+/** The part of the shown secret that is selected. */
+function selectedSecret() {
   const value = $('secret-value');
-  return Boolean(value && !value.classList.contains('masked') && String(getSelection()) && getSelection().containsNode(value, true));
+  const selection = getSelection();
+  if (!value || value.classList.contains('masked') || selection.isCollapsed) return '';
+  const range = selection.getRangeAt(0).cloneRange();
+  const whole = document.createRange();
+  whole.selectNodeContents(value);
+  if (range.compareBoundaryPoints(Range.START_TO_START, whole) < 0) range.setStart(whole.startContainer, whole.startOffset);
+  if (range.compareBoundaryPoints(Range.END_TO_END, whole) > 0) range.setEnd(whole.endContainer, whole.endOffset);
+  return range.toString();
 }
+
+// However it is asked for (Ctrl+C, Ctrl+Insert), a selected part of a secret gets the protected
+// copy: kept out of clipboard history and cleared again.
+addEventListener('copy', (event) => {
+  const part = !document.activeElement.closest('input, textarea') && selectedSecret();
+  if (!part) return;
+  event.preventDefault();
+  const entry = state.entries.find((e) => e.id === state.selected);
+  copy(entry.id, 'secret', copyTargets(entry).find((t) => t.field === 'secret').what, 0, part);
+});
 
 addEventListener('contextmenu', (event) => {
   if (!event.target.closest('input, textarea')) event.preventDefault();

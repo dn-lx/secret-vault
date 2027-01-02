@@ -44,7 +44,7 @@ const clipboard = () => execFileSync('powershell', ['-NoProfile', '-Command', 'G
 const copyOutside = (value) => execFileSync('powershell', ['-NoProfile', '-Command', `Set-Clipboard -Value '${value}'`]);
 
 // Real key presses, through the browser's own input handling. `times` above 1 is a held key.
-const KEYS = { b: ['KeyB', 66], c: ['KeyC', 67], f: ['KeyF', 70], ArrowDown: ['ArrowDown', 40], Escape: ['Escape', 27] };
+const KEYS = { Insert: ['Insert', 45], b: ['KeyB', 66], c: ['KeyC', 67], f: ['KeyF', 70], ArrowDown: ['ArrowDown', 40], Escape: ['Escape', 27] };
 async function key(name, { ctrl = false, times = 1 } = {}) {
   const [code, windowsVirtualKeyCode] = KEYS[name];
   const event = { key: name, code, windowsVirtualKeyCode, modifiers: ctrl ? 2 : 0 };
@@ -201,6 +201,15 @@ try {
   await sleep(31_000);
   await until(`document.getElementById('toast').textContent === 'Clipboard cleared.'`, 'cleared');
   check(clipboard() === '' && (await js(`__ends.join()`)) === 'cleared' && (await js(`document.getElementById('clipboard').hidden`)), 'the clipboard is cleared after 30 seconds, and the countdown says so once');
+  await js(`__ends.length = 0`);
+  await click('#copy-secret');
+  await sleep(700);
+  copyOutside('made-up-borrower');
+  await until(`document.getElementById('clipboard').hidden`, 'the countdown ends while the clipboard is borrowed');
+  copyOutside('fake-Mail-Pass-123!');
+  console.log('  ..  waiting 30 seconds for a borrowed and returned password');
+  await sleep(31_000);
+  check(clipboard() === '' && (await js(`__ends.join()`)) === 'replaced,cleared', 'a password that was put back is still cleared');
   await js(`startCountdown({ copy: -1, seconds: 0 }, 'Password', 'made-up')`);
   await sleep(600);
   check((await text('#clipboard-left')) === 'Clearing…' && !(await js(`document.getElementById('clipboard').hidden`)), 'at zero it waits for the app to confirm');
@@ -214,6 +223,32 @@ try {
   await key('c', { ctrl: true });
   await copied('Password');
   check(clipboard() === 'fake-Mail-Pass-123!' && !(await js(`document.getElementById('clipboard').hidden`)), 'Ctrl+C on the selected, shown password makes the protected copy');
+  // Characters 5 to 9 of the shown password.
+  const selectPart = () => js(`getSelection().setBaseAndExtent(document.getElementById('secret-value').firstChild, 5, document.getElementById('secret-value').firstChild, 9)`);
+  for (const [press, how] of [['c', 'Ctrl+C'], ['Insert', 'Ctrl+Insert']]) {
+    await js(`stopCountdown(); document.activeElement.blur()`);
+    await quiet();
+    copyOutside('made-up-marker');
+    await selectPart();
+    await key(press, { ctrl: true });
+    await copied('Password');
+    check(clipboard() === 'Mail' && !(await js(`document.getElementById('clipboard').hidden`)), `${how} copies just the selected part of a password, protected`);
+  }
+  await quiet();
+  copyOutside('made-up-marker');
+  await js(`[...document.querySelectorAll('#list button[data-id]')].find((b) => b.getAttribute('aria-current') !== 'true').focus()`);
+  await selectPart();
+  const beforePart = await copies();
+  await key('c', { ctrl: true, times: 4 });
+  await copied('Password');
+  await sleep(300);
+  check(clipboard() === 'Mail' && (await copies()) === beforePart + 1 && (await text('.detail-header h2')) === 'Example Mail', 'with a row focused the selected part still wins, once when held');
+  await quiet();
+  await js(`document.activeElement.blur(); getSelection().selectAllChildren(document.getElementById('secret-value').closest('.detail-header ~ *'))`);
+  await key('Insert', { ctrl: true });
+  await copied('Password');
+  check(clipboard() === 'fake-Mail-Pass-123!', 'a wider selection copies the password alone');
+  check(await js(`(async () => { for (const part of ['', 'not in it']) { try { await __TAURI__.core.invoke('copy_field', { id: state.selected, field: 'secret', part }); return false; } catch {} } return true; })()`), 'the app refuses to copy text that is not part of the password');
   await js(`getSelection().removeAllRanges()`);
   await click('#reveal');
 

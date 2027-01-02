@@ -39,7 +39,7 @@ Steps of 2, 4, 6, 8, 12, 16, 22, 28px. Radius: 8 buttons and fields, 10 list row
 - **Dialogs:** 460px; Settings 700px in two columns.
 
 ## Keyboard
-Shortcuts are listed in Settings (`SHORTCUTS` in `app.js`) and named in tooltips. Ctrl+C and Ctrl+B act on the focused list row, otherwise on the entry shown; a selection in the shown password gets the protected copy. Focus is a 2px accent outline.
+Shortcuts are listed in Settings (`SHORTCUTS` in `app.js`) and named in tooltips. Ctrl+C and Ctrl+B act on the focused list row, otherwise on the entry shown; copying a selection in a shown secret (Ctrl+C, Ctrl+Insert) copies exactly that part, protected like the Copy button. Focus is a 2px accent outline.
 
 ## Tone
 Plain, short sentences in the second person. Say what happens and what cannot be undone. No scores, praise or exclamation marks. Hints advise and never block.

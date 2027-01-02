@@ -13,7 +13,7 @@ use windows::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
 };
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::SystemInformation::GetTickCount64;
@@ -61,9 +61,9 @@ pub fn dpapi_unprotect(cipher: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Runs `action` with the clipboard open; another program may hold it briefly, so retry.
 fn with_clipboard<T>(owner: isize, action: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    let owner = HWND(owner as _);
+    let owner = (owner != 0).then_some(HWND(owner as _));
     for _ in 0..10 {
-        if unsafe { OpenClipboard(Some(owner)) }.is_ok() {
+        if unsafe { OpenClipboard(owner) }.is_ok() {
             let result = action();
             let _ = unsafe { CloseClipboard() };
             return result;
@@ -96,7 +96,8 @@ fn fingerprint(text: &str) -> [u8; 32] {
 
 /// Copies text. A sensitive value is kept out of clipboard history (Win+V) and cloud sync;
 /// the returned fingerprint lets the caller clear it later without keeping the value.
-pub fn clipboard_copy(owner: isize, text: &str, sensitive: bool) -> Result<[u8; 32], String> {
+/// `written` gets it too, before the clipboard is closed again.
+pub fn clipboard_copy(owner: isize, text: &str, sensitive: bool, written: impl FnOnce([u8; 32])) -> Result<[u8; 32], String> {
     let wide: Vec<u8> = text.encode_utf16().chain(Some(0)).flat_map(u16::to_le_bytes).collect();
     with_clipboard(owner, || unsafe {
         EmptyClipboard().map_err(|e| e.to_string())?;
@@ -109,30 +110,35 @@ pub fn clipboard_copy(owner: isize, text: &str, sensitive: bool) -> Result<[u8; 
                 put(RegisterClipboardFormatW(&HSTRING::from(name)), &0u32.to_le_bytes())?;
             }
         }
-        put(CF_UNICODETEXT, &wide)
+        put(CF_UNICODETEXT, &wide)?;
+        written(fingerprint(text));
+        Ok(())
     })?;
     Ok(fingerprint(text))
 }
 
-/// Whether the open clipboard holds text with this fingerprint.
-unsafe fn open_clipboard_holds(expected: [u8; 32]) -> bool {
-    let Ok(handle) = GetClipboardData(CF_UNICODETEXT) else { return false };
+/// Whether the open clipboard holds text with this fingerprint. An error if there is text that cannot be read.
+unsafe fn open_clipboard_holds(expected: [u8; 32]) -> Result<bool, String> {
+    if IsClipboardFormatAvailable(CF_UNICODETEXT).is_err() {
+        return Ok(false);
+    }
+    let handle = GetClipboardData(CF_UNICODETEXT).map_err(|e| e.to_string())?;
     let memory = HGLOBAL(handle.0);
     let source = GlobalLock(memory) as *const u16;
     if source.is_null() {
-        return false;
+        return Err("Could not read the clipboard.".into());
     }
     let all = std::slice::from_raw_parts(source, GlobalSize(memory) / 2);
     let length = all.iter().position(|&c| c == 0).unwrap_or(all.len());
     let text = String::from_utf16_lossy(&all[..length]);
     let _ = GlobalUnlock(memory);
-    fingerprint(&text) == expected
+    Ok(fingerprint(&text) == expected)
 }
 
 /// Empties the clipboard only if it still holds the value with this fingerprint.
 pub fn clipboard_clear_if(owner: isize, expected: [u8; 32]) -> Result<bool, String> {
     with_clipboard(owner, || unsafe {
-        if !open_clipboard_holds(expected) {
+        if !open_clipboard_holds(expected)? {
             return Ok(false);
         }
         EmptyClipboard().map_err(|e| e.to_string())?;
@@ -140,18 +146,28 @@ pub fn clipboard_clear_if(owner: isize, expected: [u8; 32]) -> Result<bool, Stri
     })
 }
 
-/// The real clipboard, as the watch over a copied secret sees it.
-pub struct SystemClipboard(pub isize);
+/// The real clipboard, as the watch over a copied secret sees it, from its own thread and without
+/// an owner window. Every copy is made with the app's window, so the two exclude each other.
+pub struct SystemClipboard<'a> {
+    /// Asked while the clipboard is open: false once a newer copy has been made.
+    pub still_wanted: &'a dyn Fn() -> bool,
+}
 
-impl crate::watch::Clipboard for SystemClipboard {
+impl crate::watch::Clipboard for SystemClipboard<'_> {
     fn sequence(&mut self) -> u32 {
         unsafe { GetClipboardSequenceNumber() }
     }
     fn holds(&mut self, fingerprint: [u8; 32]) -> Result<bool, String> {
-        with_clipboard(self.0, || Ok(unsafe { open_clipboard_holds(fingerprint) }))
+        with_clipboard(0, || unsafe { open_clipboard_holds(fingerprint) })
     }
     fn clear_if(&mut self, fingerprint: [u8; 32]) -> Result<bool, String> {
-        clipboard_clear_if(self.0, fingerprint)
+        with_clipboard(0, || unsafe {
+            if !(self.still_wanted)() || !open_clipboard_holds(fingerprint)? {
+                return Ok(false);
+            }
+            EmptyClipboard().map_err(|e| e.to_string())?;
+            Ok(true)
+        })
     }
 }
 

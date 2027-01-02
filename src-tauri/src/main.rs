@@ -274,75 +274,92 @@ struct ClipboardEnd {
     end: watch::End,
 }
 
-/// Looks at the clipboard until the copied secret is gone, then sends one event saying how.
-/// A newer secret copy, or the app closing, ends the watch without an event.
-fn watch_clipboard(app: AppHandle, owner: isize, number: u64, mut watch: watch::Watch) {
+/// Looks at the clipboard until the deadline of a copied secret, and tells the page how it ended.
+/// Runs on its own thread, so a busy or slow clipboard does not freeze the window. A newer secret
+/// copy, or the app closing, ends the watch without an event.
+fn watch_clipboard(app: AppHandle, number: u64, mut watch: watch::Watch) {
+    let shared = app.state::<Shared>();
+    let current = || {
+        let inner = shared.lock();
+        inner.copy_number == number && inner.copied.is_some()
+    };
+    // No owner window: emptying the clipboard for one would have to wait for the main thread.
+    let mut clipboard = win::SystemClipboard { still_wanted: &current };
     loop {
         std::thread::sleep(CLIPBOARD_TICK);
-        let (done, next) = std::sync::mpsc::channel();
-        let handle = app.clone();
-        // On the main thread, where copies are made too: a new one cannot slip in between check and clear.
-        let queued = app.run_on_main_thread(move || {
-            let shared = handle.state::<Shared>();
-            let current = {
-                let inner = shared.lock();
-                inner.copy_number == number && inner.copied.is_some()
-            };
-            if !current {
+        if !current() {
+            return;
+        }
+        let (end, over) = match watch.tick(&mut clipboard, win::uptime_ms()) {
+            watch::Tick::Wait => continue,
+            watch::Tick::Borrowed => (Some(watch::End::Replaced), false),
+            watch::Tick::Over(end) => (end, true),
+        };
+        {
+            let mut inner = shared.lock();
+            if inner.copy_number != number {
                 return;
             }
-            match watch.tick(&mut win::SystemClipboard(owner), win::uptime_ms()) {
-                Some(end) => {
-                    shared.lock().copied = None;
-                    let _ = handle.emit("clipboard-ended", ClipboardEnd { copy: number, end });
-                }
-                None => {
-                    let _ = done.send(watch);
-                }
+            if over {
+                inner.copied = None;
             }
-        });
-        // Nothing comes back once the watch is over.
-        match next.recv() {
-            Ok(again) if queued.is_ok() => watch = again,
-            _ => return,
         }
+        if let Some(end) = end {
+            let _ = app.emit("clipboard-ended", ClipboardEnd { copy: number, end });
+        }
+        if over {
+            return;
+        }
+    }
+}
+
+/// The secret, or the part of it that was selected on screen.
+fn secret_or_part(secret: &str, part: Option<String>) -> Result<String, String> {
+    match part {
+        None => Ok(secret.to_string()),
+        Some(part) if !part.is_empty() && secret.contains(&part) => Ok(part),
+        Some(_) => Err("The selected text is not part of this entry.".into()),
     }
 }
 
 /// Copies one field of an entry. A secret is cleared from the clipboard after a short time.
 #[tauri::command]
-fn copy_field(app: AppHandle, window: WebviewWindow, shared: State<'_, Shared>, id: String, field: String, index: Option<usize>) -> Result<Copied, String> {
+fn copy_field(app: AppHandle, window: WebviewWindow, shared: State<'_, Shared>, id: String, field: String, index: Option<usize>, part: Option<String>) -> Result<Copied, String> {
     let owner = handle_of(&window)?;
     let (value, sensitive) = {
         let mut inner = shared.lock();
         let entry = inner.open_vault()?.find(&id)?;
         match field.as_str() {
-            "secret" => (entry.secret.clone(), true),
+            "secret" => (secret_or_part(&entry.secret, part)?, true),
             "username" => (entry.username.clone(), false),
             "url" => (url_at(entry, index.unwrap_or(0))?, false),
             "variable" => (envfile::variable_name(&entry.name), false),
             _ => return Err("Unknown field.".into()),
         }
     };
-    let fingerprint = win::clipboard_copy(owner, &value, sensitive)?;
+    let mut number = 0;
+    // Recorded while the clipboard is still open, so that an older watch cannot clear this copy.
+    let fingerprint = win::clipboard_copy(owner, &value, sensitive, |fingerprint| {
+        if sensitive {
+            let mut inner = shared.lock();
+            inner.copy_number += 1;
+            inner.copied = Some(fingerprint);
+            number = inner.copy_number;
+        }
+    })?;
     if !sensitive {
         return Ok(Copied { seconds: 0, copy: 0 });
     }
-    let number = {
-        let mut inner = shared.lock();
-        inner.copy_number += 1;
-        inner.copied = Some(fingerprint);
-        inner.copy_number
-    };
     let watch = watch::Watch::new(fingerprint, win::uptime_ms() + CLIPBOARD_SECONDS * 1000);
-    std::thread::spawn(move || watch_clipboard(app, owner, number, watch));
+    std::thread::spawn(move || watch_clipboard(app, number, watch));
     Ok(Copied { seconds: CLIPBOARD_SECONDS, copy: number })
 }
 
 fn clear_copied(shared: &Shared, owner: isize) {
-    let copied = shared.lock().copied.take();
-    if let Some(fingerprint) = copied {
-        let _ = win::clipboard_clear_if(owner, fingerprint);
+    let Some(fingerprint) = shared.lock().copied else { return };
+    // Kept if the clipboard is held just now, so that the next attempt on the way out still clears it.
+    if win::clipboard_clear_if(owner, fingerprint).is_ok() {
+        shared.lock().copied = None;
     }
 }
 
@@ -515,7 +532,16 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{plain_path, shown_path, web_address};
+    use super::{plain_path, secret_or_part, shown_path, web_address};
+
+    #[test]
+    fn only_a_part_of_the_secret_can_be_copied_in_its_place() {
+        let part = |p: &str| secret_or_part("made-up-value", Some(p.into()));
+        assert_eq!(secret_or_part("made-up-value", None).unwrap(), "made-up-value");
+        assert_eq!(part("up-val").unwrap(), "up-val");
+        assert!(part("").is_err());
+        assert!(part("something else").is_err());
+    }
 
     #[test]
     fn shown_paths_have_no_long_path_prefix() {
