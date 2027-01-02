@@ -5,13 +5,28 @@ const { listen } = window.__TAURI__.event;
 
 const IDLE_LOCK_MINUTES = 10;
 const MIN_BACKUP_PASSWORD = 10;
+const SHORT_PASSWORD = 12;
+
+const SHORTCUTS = [
+  ['Ctrl+C', 'Copy the password or secret'],
+  ['Ctrl+B', 'Copy the username or account'],
+  ['Ctrl+N', 'New entry'],
+  ['Ctrl+F', 'Search'],
+  ['Ctrl+S', 'Save'],
+  ['Ctrl+1', 'Passwords'],
+  ['Ctrl+2', 'Secrets'],
+  ['↑ ↓', 'Move through the list'],
+  ['Esc', 'Cancel or close'],
+];
 
 const AREAS = {
   password: {
     title: 'Passwords',
     one: 'password',
     secretLabel: 'Password',
+    secretWord: 'Password',
     usernameLabel: 'Username or email',
+    usernameWord: 'Username',
     urlLabel: 'Website',
     urlsLabel: 'Websites',
     urlPlaceholder: 'https://example.com',
@@ -22,7 +37,9 @@ const AREAS = {
     title: 'Secrets',
     one: 'secret',
     secretLabel: 'Secret value',
+    secretWord: 'Secret',
     usernameLabel: 'Account (optional)',
+    usernameWord: 'Account',
     urlLabel: 'Service URL',
     urlsLabel: 'Service URLs',
     urlPlaceholder: 'https://api.example.com',
@@ -32,6 +49,7 @@ const AREAS = {
 };
 
 const ICONS = {
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   braces: '<path d="M8 3H7a2 2 0 0 0-2 2v4a3 3 0 0 1-2 3 3 3 0 0 1 2 3v4a2 2 0 0 0 2 2h1M16 3h1a2 2 0 0 1 2 2v4a3 3 0 0 0 2 3 3 3 0 0 0-2 3v4a2 2 0 0 1-2 2h-1"/>',
@@ -132,12 +150,38 @@ function daysAgo(time) {
 }
 
 let toastTimer;
-function toast(message, ms = 3200) {
+/** A quiet message is only announced by screen readers: something else already shows it. */
+function toast(message, ms = 3200, quiet = false) {
   const box = $('toast');
   box.textContent = message;
-  box.classList.add('show');
+  box.classList.toggle('show', !quiet);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => box.classList.remove('show'), ms);
+}
+
+// ---------- clipboard countdown ----------
+
+let countdownTimer;
+function stopCountdown() {
+  clearInterval(countdownTimer);
+  $('clipboard').hidden = true;
+}
+
+/** Shows how long the copied value stays on the clipboard. The backend does the clearing. */
+function startCountdown(what, seconds) {
+  stopCountdown();
+  const end = Date.now() + seconds * 1000;
+  const tick = () => {
+    const left = Math.ceil((end - Date.now()) / 1000);
+    if (left <= 0) return stopCountdown();
+    $('clipboard-left').textContent = `Clipboard clears in ${left} s`;
+    $('clipboard-bar').value = left;
+  };
+  $('clipboard-what').textContent = `${what} copied`;
+  $('clipboard-bar').max = seconds;
+  $('clipboard').hidden = false;
+  tick();
+  countdownTimer = setInterval(tick, 250);
 }
 
 /** Calls the backend and shows any error as a message. */
@@ -152,20 +196,31 @@ async function call(command, args) {
 
 // ---------- dialogs ----------
 
+/** Finishes the dialog shown last. The close event can arrive late, after the next dialog is open. */
+let finishDialog = () => {};
+
 /** Shows a modal dialog. `build(close)` returns its content; resolves with what close() was given. */
-function openDialog(build) {
+function openDialog(build, className = '') {
   const dialog = $('dialog');
+  finishDialog();
+  dialog.className = className;
   return new Promise((resolve) => {
     let result = null;
     const close = (value) => {
       result = value ?? null;
       dialog.close();
     };
-    dialog.replaceChildren(build(close));
-    dialog.addEventListener('close', () => {
+    const onClose = () => {
+      if (!dialog.open) finishDialog();
+    };
+    finishDialog = () => {
+      finishDialog = () => {};
+      dialog.removeEventListener('close', onClose);
       dialog.replaceChildren();
       resolve(result);
-    }, { once: true });
+    };
+    dialog.replaceChildren(build(close));
+    dialog.addEventListener('close', onClose);
     dialog.showModal();
   });
 }
@@ -186,42 +241,73 @@ function passwordDialog({ title, text, action, repeat, submit }) {
   return openDialog((close) => {
     const first = el('input', { type: 'password', id: 'dialog-password', autocomplete: 'new-password', autofocus: true });
     const second = repeat ? el('input', { type: 'password', id: 'dialog-repeat', autocomplete: 'new-password' }) : null;
-    const error = el('p', { class: 'error', role: 'alert' });
-    const reveal = (input) => el('div', { class: 'with-buttons' }, input, showToggle('password',
-      () => input.type === 'password',
-      (hidden) => { input.type = hidden ? 'password' : 'text'; }).toggle);
-    first.setAttribute('aria-label', 'Backup password');
-    second?.setAttribute('aria-label', 'Repeat the backup password');
+    const message = (id, props = {}) => el('p', { id, ...props });
+    const rule = repeat ? message('dialog-rule', { class: 'hint' }) : null;
+    if (rule) rule.textContent = `At least ${MIN_BACKUP_PASSWORD} characters.`;
+    const match = repeat ? message('dialog-match', { class: 'hint', 'aria-live': 'polite' }) : null;
+    const firstError = message('dialog-password-error', { class: 'error', role: 'alert' });
+    const secondError = repeat ? message('dialog-repeat-error', { class: 'error', role: 'alert' }) : null;
+    const otherError = message('dialog-error', { class: 'error', role: 'alert' });
+    first.setAttribute('aria-describedby', repeat ? 'dialog-rule dialog-password-error' : 'dialog-password-error');
+    second?.setAttribute('aria-describedby', 'dialog-match dialog-repeat-error');
+
+    const clearErrors = () => {
+      for (const node of [firstError, secondError, otherError]) if (node) node.textContent = '';
+      first.removeAttribute('aria-invalid');
+      second?.removeAttribute('aria-invalid');
+    };
+    const fail = (input, node, text) => {
+      node.textContent = text;
+      input.setAttribute('aria-invalid', 'true');
+      input.focus();
+    };
+    const checkMatch = () => {
+      const now = second.value && first.value === second.value ? 'Both passwords match.' : '';
+      if (match.textContent !== now) match.textContent = now;
+    };
+    for (const input of [first, second]) {
+      input?.addEventListener('input', () => {
+        clearErrors();
+        if (second) checkMatch();
+      });
+    }
+
+    const field = (label, input, ...below) => el('div', { class: 'field' },
+      el('label', { for: input.id }, label),
+      el('div', { class: 'with-buttons' }, input, showToggle('password',
+        () => input.type === 'password',
+        (hidden) => { input.type = hidden ? 'password' : 'text'; }).toggle),
+      ...below);
     const ok = el('button', { type: 'submit', class: 'primary', id: 'dialog-ok' }, action);
     const cancel = button('Cancel', null, { onclick: () => close(null) });
     return el('form', {
       onsubmit: async (event) => {
         event.preventDefault();
-        error.textContent = '';
+        clearErrors();
         if (repeat && first.value.length < MIN_BACKUP_PASSWORD) {
-          error.textContent = `Use at least ${MIN_BACKUP_PASSWORD} characters.`;
-          return;
+          return fail(first, firstError, `Use at least ${MIN_BACKUP_PASSWORD} characters.`);
         }
         if (repeat && first.value !== second.value) {
-          error.textContent = 'The two passwords do not match.';
-          return;
+          return fail(second, secondError, 'The two passwords do not match.');
         }
         ok.disabled = cancel.disabled = true;
         ok.textContent = 'Working…';
         try {
           close(await submit(first.value));
         } catch (problem) {
-          error.textContent = String(problem);
           ok.disabled = cancel.disabled = false;
           ok.textContent = action;
+          // When restoring, what can go wrong is the password or the file it opens.
+          if (repeat) otherError.textContent = String(problem);
+          else fail(first, firstError, String(problem));
         }
       },
     },
       el('h2', {}, title),
       el('p', {}, text),
-      el('div', { class: 'field' }, el('span', {}, 'Backup password'), reveal(first)),
-      repeat ? el('div', { class: 'field' }, el('span', {}, 'Repeat it'), reveal(second)) : null,
-      error,
+      field('Backup password', first, rule, firstError),
+      repeat ? field('Repeat the backup password', second, match, secondError) : null,
+      otherError,
       el('div', { class: 'actions' }, cancel, ok));
   });
 }
@@ -234,12 +320,36 @@ function visibleEntries(area) {
     && (!query || [e.name, e.username, ...e.urls, e.notes].some((v) => v.toLowerCase().includes(query))));
 }
 
-/** Copies the password straight from the list; appears on hover and keyboard focus. */
-function quickCopy(entry) {
-  const what = AREAS[entry.kind].secretLabel;
-  const copyButton = iconButton('copy', `Copy ${what.toLowerCase()} of ${entry.name}`, () => copy(entry.id, 'secret', what));
-  copyButton.classList.add('quick-copy');
-  return copyButton;
+/** What can be copied from an entry, username first: the order a login form asks for them. */
+function copyTargets(entry) {
+  const area = AREAS[entry.kind];
+  return [
+    entry.username && { field: 'username', what: area.usernameWord, label: area.usernameWord, icon: 'user', keys: 'Ctrl+B' },
+    entry.hasSecret && { field: 'secret', what: area.secretLabel, label: area.secretWord, icon: 'key', keys: 'Ctrl+C' },
+  ].filter(Boolean);
+}
+
+/** Tooltip and screen reader hint for a button that also has a shortcut. */
+function addShortcut(node, title, keys) {
+  node.title = `${title} (${keys})`;
+  node.setAttribute('aria-keyshortcuts', keys.replace('Ctrl', 'Control'));
+  return node;
+}
+
+/**
+ * Copy buttons in the list. The selected entry shows them with text under its name;
+ * any other entry shows them as icons on hover and keyboard focus.
+ */
+function quickCopy(entry, selected) {
+  const targets = copyTargets(entry);
+  if (!targets.length) return null;
+  return el('div', { class: selected ? 'entry-actions' : 'quick-copy' }, ...targets.map((target) => {
+    const label = `Copy ${target.what.toLowerCase()} of ${entry.name}`;
+    const onclick = () => copy(entry.id, target.field, target.what);
+    if (!selected) return iconButton(target.icon, label, onclick);
+    const node = button(target.label, 'copy', { 'data-copy': target.field, 'aria-label': label, onclick });
+    return addShortcut(node, `Copy ${target.what.toLowerCase()}`, target.keys);
+  }));
 }
 
 function renderBackupStatus() {
@@ -263,7 +373,7 @@ function renderList() {
 
   const entries = visibleEntries(state.area);
   const searching = $('search').value.trim() !== '';
-  const items = entries.map((e) => el('li', {},
+  const items = entries.map((e) => el('li', { class: e.id === state.selected ? 'selected' : '' },
     el('button', {
       type: 'button',
       'data-id': e.id,
@@ -272,11 +382,13 @@ function renderList() {
     },
       el('span', { class: 'avatar', 'aria-hidden': 'true' }, [...e.name][0] ?? '?'),
       el('span', { class: 'item-text' },
-        el('strong', {}, e.name),
+        el('strong', { title: e.name }, e.name),
         el('small', {}, e.kind === 'password' ? e.username || shortUrl(e.urls[0] ?? '') || 'No username' : e.variable))),
-    e.hasSecret ? quickCopy(e) : null));
+    quickCopy(e, e.id === state.selected)));
   if (!items.length) {
-    items.push(el('li', { class: 'none' }, searching ? 'Nothing matches your search.' : `No ${area.title.toLowerCase()} yet.`));
+    items.push(el('li', { class: 'none' },
+      el('p', {}, searching ? 'Nothing matches your search.' : `No ${area.title.toLowerCase()} yet.`),
+      searching ? button('Clear search', 'close', { id: 'clear-search', onclick: clearSearch }) : null));
   }
   $('list').replaceChildren(...items);
 
@@ -286,16 +398,27 @@ function renderList() {
   $('elsewhere').textContent = `${found} ${found === 1 ? 'match' : 'matches'} in ${AREAS[otherKey].title} →`;
 }
 
+function clearSearch() {
+  $('search').value = '';
+  renderList();
+  $('search').focus();
+}
+
 // ---------- detail ----------
 
 function renderEmpty() {
   const area = AREAS[state.area];
   const count = state.entries.filter((e) => e.kind === state.area).length;
+  // A vault with nothing in it may belong to someone who has a backup from before.
+  const fresh = !state.entries.length;
   $('detail').replaceChildren(el('div', { class: 'empty' },
     el('span', { class: 'cover-icon' }, icon(state.area === 'password' ? 'lock' : 'braces')),
-    el('h2', {}, count ? `Choose a ${area.one}` : `Add your first ${area.one}`),
+    el('h2', {}, fresh ? 'Your vault is empty' : count ? `Choose a ${area.one}` : `Add your first ${area.one}`),
     el('p', {}, area.emptyText),
-    button(`New ${area.one}`, 'plus', { class: 'primary', onclick: () => edit(null) })));
+    fresh ? el('p', {}, 'Everything stays on this PC, encrypted for your Windows account.') : null,
+    el('div', { class: 'choices' },
+      button(`New ${area.one}`, 'plus', { class: 'primary', id: 'empty-new', onclick: () => edit(null) }),
+      fresh ? button('Restore from backup', 'upload', { id: 'empty-restore', onclick: restore }) : null)));
 }
 
 function row(label, valueNode, ...actions) {
@@ -306,7 +429,23 @@ function row(label, valueNode, ...actions) {
 
 async function copy(id, field, what, index = 0) {
   const seconds = await call('copy_field', { id, field, index });
-  toast(seconds ? `${what} copied. The clipboard is cleared in ${seconds} seconds.` : `${what} copied.`);
+  if (seconds) {
+    startCountdown(what, seconds);
+    toast(`${what} copied. The clipboard is cleared in ${seconds} seconds.`, 3200, true);
+  } else {
+    // This value replaced any secret on the clipboard.
+    stopCountdown();
+    toast(`${what} copied.`);
+  }
+}
+
+/** Ctrl+C and Ctrl+B for the entry on screen. */
+function copyByKey(field) {
+  const entry = state.entries.find((e) => e.id === state.selected);
+  if (!entry) return;
+  const target = copyTargets(entry).find((t) => t.field === field);
+  if (target) copy(entry.id, field, target.what);
+  else toast(`This entry has no ${field === 'secret' ? AREAS[entry.kind].secretLabel.toLowerCase() : AREAS[entry.kind].usernameWord.toLowerCase()}.`);
 }
 
 function renderDetail() {
@@ -325,12 +464,15 @@ function renderDetail() {
   reveal.id = 'reveal';
   const copySecret = button('Copy', 'copy', { class: 'primary', 'aria-label': `Copy ${area.secretLabel.toLowerCase()}`, onclick: () => copy(entry.id, 'secret', area.secretLabel) });
   copySecret.id = 'copy-secret';
+  addShortcut(copySecret, `Copy ${area.secretLabel.toLowerCase()}`, 'Ctrl+C');
+  const copyUsername = button('Copy', 'copy', { id: 'copy-username', 'aria-label': `Copy ${area.usernameWord.toLowerCase()}`, onclick: () => copy(entry.id, 'username', area.usernameWord) });
+  addShortcut(copyUsername, `Copy ${area.usernameWord.toLowerCase()}`, 'Ctrl+B');
 
   const text = (value, mono) => el('div', { class: mono ? 'value mono' : 'value' }, value);
   const copyButton = (field, what) => iconButton('copy', `Copy ${what.toLowerCase()}`, () => copy(entry.id, field, what));
 
   const rows = [
-    entry.username && row(area.usernameLabel.replace(' (optional)', ''), text(entry.username), copyButton('username', 'Username')),
+    entry.username && row(area.usernameLabel.replace(' (optional)', ''), text(entry.username), copyUsername),
     row(area.secretLabel, secret, ...(entry.hasSecret ? [reveal, copySecret] : [])),
     entry.urls.length > 0 && el('div', { class: 'row urls' },
       el('div', { class: 'row-main' },
@@ -348,9 +490,11 @@ function renderDetail() {
       el('span', { class: 'avatar', 'aria-hidden': 'true' }, [...entry.name][0] ?? '?'),
       el('h2', {}, entry.name),
       button('Edit', 'edit', { id: 'edit', onclick: () => edit(entry.id) }),
-      button('Delete', 'trash', { id: 'delete', class: 'danger', onclick: () => remove(entry) })),
+      button('Delete', 'trash', { id: 'delete', class: 'quiet-danger', onclick: () => remove(entry) })),
     el('div', { class: 'card' }, ...rows),
-    el('p', { class: 'updated' }, entry.updated ? `Last changed ${new Date(entry.updated).toLocaleString()}` : ''));
+    el('p', { class: 'updated' }, entry.updated
+      ? el('time', { datetime: new Date(entry.updated).toISOString(), title: new Date(entry.updated).toLocaleString() }, `Changed ${daysAgo(entry.updated)}`)
+      : ''));
 }
 
 async function select(id) {
@@ -476,6 +620,17 @@ async function edit(id) {
     el('option', { value: 'secret' }, 'Secrets'));
   kindSelect.value = kind;
 
+  const hint = el('p', { class: 'hint', id: 'f-secret-hint' });
+  let typed = false;
+  const checkLength = () => {
+    const length = [...secret.value].length;
+    hint.textContent = kindSelect.value === 'password' && typed && length > 0 && length < SHORT_PASSWORD
+      ? `Short password. ${SHORT_PASSWORD} characters or more is harder to guess.` : '';
+  };
+  secret.addEventListener('input', () => { typed = true; checkLength(); });
+  kindSelect.addEventListener('change', checkLength);
+  secret.setAttribute('aria-describedby', 'f-secret-hint');
+
   const show = showToggle(area.secretLabel.toLowerCase(),
     () => secret.classList.contains('masked'),
     (hidden) => { secret.classList.toggle('masked', hidden); });
@@ -486,28 +641,41 @@ async function edit(id) {
   const regenerate = () => {
     lengthText.textContent = `${length.value} characters`;
     secret.value = generate(Number(length.value), symbols.checked);
+    typed = false;
+    checkLength();
     secret.classList.remove('masked');
     show.update();
   };
   length.addEventListener('input', regenerate);
   symbols.addEventListener('change', regenerate);
-  const generator = el('div', { class: 'generator', hidden: true },
+  const generator = el('div', { class: 'generator', id: 'generator', hidden: true },
     el('div', { class: 'options' }, length, lengthText,
       el('label', { class: 'check' }, symbols, 'Symbols'),
-      button('Another', null, { onclick: regenerate })));
-  const dice = iconButton('dice', 'Generate a password', async () => {
-    if (!generator.hidden) {
-      generator.hidden = true;
-      return;
-    }
-    if (secret.value && !(await confirmDialog({ title: 'Replace the current value?', text: 'A new random value will be filled in. Nothing is saved until you press Save.', action: 'Replace' }))) return;
-    generator.hidden = false;
-    regenerate();
+      button('Generate another', null, { id: 'regenerate', onclick: regenerate })));
+  const showGenerator = (open) => {
+    generator.hidden = !open;
+    generatorButton.setAttribute('aria-expanded', String(open));
+  };
+  const generatorButton = button(kind === 'password' ? 'Generate a password' : 'Generate a random value', 'dice', {
+    id: 'generate',
+    class: 'link',
+    'aria-controls': 'generator',
+    'aria-expanded': 'false',
+    onclick: async () => {
+      if (!generator.hidden) return showGenerator(false);
+      if (secret.value && !(await confirmDialog({ title: 'Replace the current value?', text: 'A new random value will be filled in. Nothing is saved until you press Save.', action: 'Replace' }))) return;
+      showGenerator(true);
+      regenerate();
+    },
   });
-  dice.id = 'generate';
 
-  const error = el('p', { class: 'error', role: 'alert' });
-  const field = (label, control) => el('label', { class: 'field' }, el('span', {}, label), control);
+  const nameError = el('p', { class: 'error', id: 'f-name-error', role: 'alert' });
+  name.setAttribute('aria-describedby', 'f-name-error');
+  name.addEventListener('input', () => {
+    nameError.textContent = '';
+    name.removeAttribute('aria-invalid');
+  });
+  const field = (label, control, ...below) => el('div', { class: 'field' }, el('label', { for: control.id }, label), control, ...below);
   const snapshot = () => JSON.stringify([kindSelect.value, name.value, username.value, secret.value, websites.values(), notes.value]);
   const initial = snapshot();
 
@@ -516,7 +684,8 @@ async function edit(id) {
     onsubmit: async (event) => {
       event.preventDefault();
       if (!name.value.trim()) {
-        error.textContent = 'Please give the entry a name.';
+        nameError.textContent = 'Please give the entry a name.';
+        name.setAttribute('aria-invalid', 'true');
         name.focus();
         return;
       }
@@ -540,20 +709,20 @@ async function edit(id) {
     },
   },
     el('h2', {}, existing ? `Edit ${area.one}` : `New ${area.one}`),
-    field('Name', name),
+    field('Name', name, nameError),
     field(area.usernameLabel, username),
     el('div', { class: 'field' },
-      el('span', {}, area.secretLabel),
-      el('div', { class: 'with-buttons' }, secret, show.toggle, dice)),
+      el('label', { for: 'f-secret' }, area.secretLabel),
+      el('div', { class: 'with-buttons' }, secret, show.toggle),
+      hint,
+      generatorButton),
     generator,
     websites.node,
     field('Notes', notes),
     existing ? field('Area', kindSelect) : null,
-    error,
     el('div', { class: 'actions sticky' },
-      button('Cancel', null, { id: 'cancel', onclick: cancelEdit }),
-      el('button', { type: 'submit', class: 'primary', id: 'save' }, 'Save')));
-  secret.setAttribute('aria-label', area.secretLabel);
+      addShortcut(button('Cancel', null, { id: 'cancel', onclick: cancelEdit }), 'Cancel', 'Esc'),
+      addShortcut(el('button', { type: 'submit', class: 'primary', id: 'save' }, 'Save'), 'Save', 'Ctrl+S')));
 
   state.editing = { dirty: () => snapshot() !== initial };
   $('detail').replaceChildren(form);
@@ -676,6 +845,7 @@ async function openSettings() {
     });
     return el('div', {},
       el('h2', {}, 'Settings'),
+      el('div', { class: 'columns' }, el('div', {},
       el('div', { class: 'setting' },
         el('label', { class: 'check' }, hello, 'Lock with Windows Hello'),
         el('p', {}, state.status.helloAvailable
@@ -685,9 +855,12 @@ async function openSettings() {
       el('div', { class: 'setting' },
         el('strong', {}, 'Where your data is'),
         el('p', { class: 'path' }, state.status.dataDir),
-        el('p', {}, 'Encrypted by Windows for your account. Nothing is sent over the internet.')),
+        el('p', {}, 'Encrypted by Windows for your account. Nothing is sent over the internet.'))),
+      el('section', { class: 'setting', 'aria-labelledby': 'shortcuts-title' },
+        el('strong', { id: 'shortcuts-title' }, 'Keyboard shortcuts'),
+        el('dl', { class: 'shortcuts' }, ...SHORTCUTS.flatMap(([keys, what]) => [el('dt', {}, el('kbd', {}, keys)), el('dd', {}, what)])))),
       el('div', { class: 'actions' }, button('Done', null, { class: 'primary', onclick: () => close() })));
-  });
+  }, 'wide');
 }
 
 // ---------- start, lock ----------
@@ -758,8 +931,16 @@ addEventListener('keydown', (event) => {
   } else if (key === 'escape' && state.editing) {
     event.preventDefault();
     cancelEdit();
+  } else if (event.ctrlKey && !event.altKey && !event.shiftKey && (key === 'c' || key === 'b')) {
+    // Text fields and selected text keep the usual copy.
+    if (state.editing || event.repeat || event.target.closest('input, textarea, select') || String(getSelection())) return;
+    event.preventDefault();
+    copyByKey(key === 'c' ? 'secret' : 'username');
   }
 });
+
+// Anything copied the usual way replaces the secret on the clipboard.
+addEventListener('copy', stopCountdown);
 
 addEventListener('contextmenu', (event) => {
   if (!event.target.closest('input, textarea')) event.preventDefault();
@@ -795,7 +976,10 @@ async function start() {
   $('settings').addEventListener('click', openSettings);
   $('lock-now').addEventListener('click', lockNow);
   $('unlock').addEventListener('click', unlock);
-  listen('clipboard-cleared', () => toast('Clipboard cleared.'));
+  listen('clipboard-cleared', () => {
+    stopCountdown();
+    toast('Clipboard cleared.');
+  });
 
   state.status = await call('status');
   $('version').textContent = `Version ${state.status.version}`;

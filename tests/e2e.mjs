@@ -47,6 +47,7 @@ try {
 
   check((await text('#list-title')) === 'Passwords', 'starts in the Passwords area');
   check((await text('#count-password')) === '0' && (await text('#count-secret')) === '0', 'a new vault is empty');
+  check((await text('#empty-new')) === 'New password' && (await text('#empty-restore')) === 'Restore from backup', 'the empty vault offers a new password and a restore');
 
   await addEntry({ name: 'Example Mail', username: 'demo@example.com', secret: 'fake-Mail-Pass-123!', url: 'https://mail.example.com' });
   await addEntry({ name: 'Online Bank (demo)', username: 'demo', secret: 'fake-Bank-Pass-456!', url: 'https://bank.example.com' });
@@ -66,6 +67,34 @@ try {
   await click('#copy-secret');
   await until(`document.getElementById('toast').textContent.includes('copied')`, 'copy message');
   check(clipboard() === 'fake-Mail-Pass-123!', 'Copy puts the password on the clipboard');
+  const left = () => js(`Number(document.getElementById('clipboard-left').textContent.match(/\\d+/)?.[0])`);
+  const first = await left();
+  await sleep(1300);
+  check(first <= 30 && (await left()) < first, 'counts down until the clipboard is cleared');
+  check(await js(`!document.querySelector('#clipboard').closest('[aria-live], [role="status"], [role="alert"]') && !document.getElementById('toast').classList.contains('show')`), 'the countdown is not announced, and no message covers it');
+
+  check(await js(`[...document.querySelectorAll('.entry-actions button')].map((b) => b.textContent + (b.checkVisibility({ opacityProperty: true }) ? '' : ' hidden')).join() === 'Username,Password'`), 'the selected entry shows both copy buttons without hovering');
+  await click('.entry-actions [data-copy="username"]');
+  await until(`document.getElementById('toast').textContent.startsWith('Username copied')`, 'copy message');
+  check(clipboard() === 'demo@example.com', 'the list copies the username');
+  check(await js(`document.getElementById('clipboard').hidden`), 'copying something else ends the countdown');
+
+  // A key pressed on whatever has the focus, as the keyboard would send it.
+  const ctrl = (key) => js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: ${q(key)}, ctrlKey: true, bubbles: true, cancelable: true }))`);
+  await js(`document.querySelector('#list button[data-id]').focus()`);
+  await ctrl('c');
+  await until(`document.getElementById('toast').textContent.startsWith('Password copied')`, 'copy message');
+  check(clipboard() === 'fake-Mail-Pass-123!', 'Ctrl+C copies the password of the selected entry');
+  await ctrl('b');
+  await until(`document.getElementById('toast').textContent.startsWith('Username copied')`, 'copy message');
+  check(clipboard() === 'demo@example.com', 'Ctrl+B copies the username');
+  await js(`document.getElementById('toast').textContent = ''; document.getElementById('search').focus()`);
+  check(await ctrl('c'), 'a text field keeps the usual Ctrl+C');
+  await js(`document.activeElement.blur(); getSelection().selectAllChildren(document.querySelector('.detail-header h2'))`);
+  check(await ctrl('c'), 'so does selected text');
+  await js(`getSelection().removeAllRanges()`);
+  check((await text('#toast')) === '', 'and neither copies the password');
+  check((await text('.updated time')) === 'Changed today' && await js(`document.querySelector('.updated time').title.length > 8`), 'shows when the entry changed, with the exact time as a tooltip');
   await screenshot('passwords');
 
   await click('#area-secret');
@@ -80,6 +109,9 @@ try {
   await screenshot('secrets');
 
   await click('#area-password');
+  await type('#search', 'no such entry');
+  await click('#clear-search');
+  check((await names()).length === 3 && (await js(`document.getElementById('search').value === ''`)), 'a search without results can be cleared');
   await type('#search', 'openai');
   check((await names()).length === 0, 'search stays within the current area');
   check((await text('#elsewhere')).startsWith('1 match in Secrets'), 'and points to matches in the other area');
@@ -90,7 +122,14 @@ try {
   await click('#area-password');
   await click('#new-entry');
   await until(`document.querySelector('#f-name')`, 'editor opens');
+  await click('#save');
+  check(await js(`(() => { const n = document.getElementById('f-name'); return n.getAttribute('aria-invalid') === 'true' && document.getElementById(n.getAttribute('aria-describedby')).textContent.includes('name'); })()`), 'a missing name is reported at its field');
+  await type('#f-secret', 'short-one');
+  check((await text('#f-secret-hint')).startsWith('Short password'), 'a short typed password gets a hint');
+  await type('#f-secret', '');
+  check((await text('#generate')) === 'Generate a password', 'the generator is labelled');
   await click('#generate');
+  check((await text('#f-secret-hint')) === '' && (await text('#regenerate')) === 'Generate another', 'a generated password gets no hint');
   const generated = await js(`document.querySelector('#f-secret').value`);
   check(generated.length === 20 && /[a-z]/.test(generated) && /[A-Z]/.test(generated) && /[0-9]/.test(generated), 'generates a 20-character password');
   await screenshot('generator');
@@ -143,6 +182,12 @@ try {
   await until(`document.querySelector('#dialog[open] input')`, 'backup dialog');
   await click('#dialog button[aria-label="Show password"]');
   check(await js(`(() => { const [a, b] = document.querySelectorAll('#dialog input'); return a.type === 'text' && b.type === 'password' && document.querySelector('#dialog button[aria-pressed="true"]')?.ariaLabel === 'Hide password'; })()`), 'each backup password field has its own Show/Hide');
+  check((await text('#dialog-rule')) === 'At least 10 characters.', 'the backup password rule is shown before typing');
+  await type('#dialog-password', 'made-up-passphrase');
+  await type('#dialog-repeat', 'made-up');
+  check((await text('#dialog-match')) === '', 'no match is claimed early');
+  await type('#dialog-repeat', 'made-up-passphrase');
+  check((await text('#dialog-match')) === 'Both passwords match.', 'the repeat field says when both match');
   await screenshot('backup');
   await js(`document.getElementById('dialog').close()`);
 
@@ -165,6 +210,7 @@ try {
 
   await click('#settings');
   await until(`document.querySelector('#theme')`, 'settings open');
+  check((await js(`[...document.querySelectorAll('.shortcuts kbd')].map((k) => k.textContent).join()`)).startsWith('Ctrl+C,Ctrl+B,Ctrl+N'), 'Settings lists the shortcuts');
   await js(`(() => { const t = document.querySelector('#theme'); t.value = 'dark'; t.dispatchEvent(new Event('change')); })()`);
   check((await js(`document.documentElement.dataset.theme`)) === 'dark', 'switches to the dark theme');
 
