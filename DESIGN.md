@@ -34,12 +34,12 @@ Steps of 2, 4, 6, 8, 12, 16, 22, 28px. Radius: 8 buttons and fields, 10 list row
 - **List row:** avatar, name, second line. The selected row is tinted and shows labelled copy buttons (Username, Password). Other rows show them as icons on hover and focus.
 - **Detail:** one card of label and value rows, actions on the right. "Changed yesterday" below, exact time in the tooltip.
 - **Forms:** label above, then hint or error under the field it belongs to, linked with `aria-describedby`. Every password field has a Show/Hide toggle.
-- **Clipboard countdown:** foot of the list, text and a thin bar. Never a live region.
+- **Clipboard countdown:** foot of the list: what was copied and from which entry (one line, ellipsis), time left and a thin bar. "Clearing…" until the app confirms; it goes only when the clipboard is cleared or replaced. On the lock screen it stays, without the entry name. Never a live region.
 - **Toast:** short confirmations, bottom centre. Silent on screen when the countdown already shows the same thing.
 - **Dialogs:** 460px; Settings 700px in two columns.
 
 ## Keyboard
-Shortcuts are listed in Settings (`SHORTCUTS` in `app.js`) and named in tooltips. Focus is a 2px accent outline.
+Shortcuts are listed in Settings (`SHORTCUTS` in `app.js`) and named in tooltips. Ctrl+C and Ctrl+B act on the focused list row, otherwise on the entry shown; a selection in the shown password gets the protected copy. Focus is a 2px accent outline.
 
 ## Tone
 Plain, short sentences in the second person. Say what happens and what cannot be undone. No scores, praise or exclamation marks. Hints advise and never block.

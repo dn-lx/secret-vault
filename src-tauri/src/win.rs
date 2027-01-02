@@ -13,9 +13,10 @@ use windows::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
 };
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::WinRT::IUserConsentVerifierInterop;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -113,25 +114,50 @@ pub fn clipboard_copy(owner: isize, text: &str, sensitive: bool) -> Result<[u8; 
     Ok(fingerprint(text))
 }
 
+/// Whether the open clipboard holds text with this fingerprint.
+unsafe fn open_clipboard_holds(expected: [u8; 32]) -> bool {
+    let Ok(handle) = GetClipboardData(CF_UNICODETEXT) else { return false };
+    let memory = HGLOBAL(handle.0);
+    let source = GlobalLock(memory) as *const u16;
+    if source.is_null() {
+        return false;
+    }
+    let all = std::slice::from_raw_parts(source, GlobalSize(memory) / 2);
+    let length = all.iter().position(|&c| c == 0).unwrap_or(all.len());
+    let text = String::from_utf16_lossy(&all[..length]);
+    let _ = GlobalUnlock(memory);
+    fingerprint(&text) == expected
+}
+
 /// Empties the clipboard only if it still holds the value with this fingerprint.
 pub fn clipboard_clear_if(owner: isize, expected: [u8; 32]) -> Result<bool, String> {
     with_clipboard(owner, || unsafe {
-        let Ok(handle) = GetClipboardData(CF_UNICODETEXT) else { return Ok(false) };
-        let memory = HGLOBAL(handle.0);
-        let source = GlobalLock(memory) as *const u16;
-        if source.is_null() {
-            return Ok(false);
-        }
-        let all = std::slice::from_raw_parts(source, GlobalSize(memory) / 2);
-        let length = all.iter().position(|&c| c == 0).unwrap_or(all.len());
-        let text = String::from_utf16_lossy(&all[..length]);
-        let _ = GlobalUnlock(memory);
-        if fingerprint(&text) != expected {
+        if !open_clipboard_holds(expected) {
             return Ok(false);
         }
         EmptyClipboard().map_err(|e| e.to_string())?;
         Ok(true)
     })
+}
+
+/// The real clipboard, as the watch over a copied secret sees it.
+pub struct SystemClipboard(pub isize);
+
+impl crate::watch::Clipboard for SystemClipboard {
+    fn sequence(&mut self) -> u32 {
+        unsafe { GetClipboardSequenceNumber() }
+    }
+    fn holds(&mut self, fingerprint: [u8; 32]) -> Result<bool, String> {
+        with_clipboard(self.0, || Ok(unsafe { open_clipboard_holds(fingerprint) }))
+    }
+    fn clear_if(&mut self, fingerprint: [u8; 32]) -> Result<bool, String> {
+        clipboard_clear_if(self.0, fingerprint)
+    }
+}
+
+/// Milliseconds since Windows started, including the time it slept.
+pub fn uptime_ms() -> u64 {
+    unsafe { GetTickCount64() }
 }
 
 // ---- Browser ----

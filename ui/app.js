@@ -161,27 +161,34 @@ function toast(message, ms = 3200, quiet = false) {
 
 // ---------- clipboard countdown ----------
 
-let countdownTimer;
+/** The secret copy being counted down. It ends when the backend says so, not when the numbers run out. */
+let countdown = null; // { copy, timer }
+
 function stopCountdown() {
-  clearInterval(countdownTimer);
+  clearInterval(countdown?.timer);
+  countdown = null;
   $('clipboard').hidden = true;
 }
 
+function nameCountdown(title) {
+  $('clipboard-what').textContent = title;
+  $('clipboard-what').title = title;
+}
+
 /** Shows how long the copied value stays on the clipboard. The backend does the clearing. */
-function startCountdown(what, seconds) {
+function startCountdown({ copy, seconds }, what, name) {
   stopCountdown();
   const end = Date.now() + seconds * 1000;
   const tick = () => {
-    const left = Math.ceil((end - Date.now()) / 1000);
-    if (left <= 0) return stopCountdown();
-    $('clipboard-left').textContent = `Clipboard clears in ${left} s`;
+    const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+    $('clipboard-left').textContent = left ? `Clipboard clears in ${left} s` : 'Clearing…';
     $('clipboard-bar').value = left;
   };
-  $('clipboard-what').textContent = `${what} copied`;
+  nameCountdown(`${what} copied · ${name}`);
   $('clipboard-bar').max = seconds;
   $('clipboard').hidden = false;
   tick();
-  countdownTimer = setInterval(tick, 250);
+  countdown = { copy, timer: setInterval(tick, 250), what };
 }
 
 /** Calls the backend and shows any error as a message. */
@@ -206,7 +213,10 @@ function openDialog(build, className = '') {
   dialog.className = className;
   return new Promise((resolve) => {
     let result = null;
+    let finished = false;
+    // Only while this dialog is the current one: a late answer must not close the next.
     const close = (value) => {
+      if (finished) return;
       result = value ?? null;
       dialog.close();
     };
@@ -215,6 +225,7 @@ function openDialog(build, className = '') {
     };
     finishDialog = () => {
       finishDialog = () => {};
+      finished = true;
       dialog.removeEventListener('close', onClose);
       dialog.replaceChildren();
       resolve(result);
@@ -280,7 +291,7 @@ function passwordDialog({ title, text, action, repeat, submit }) {
       ...below);
     const ok = el('button', { type: 'submit', class: 'primary', id: 'dialog-ok' }, action);
     const cancel = button('Cancel', null, { onclick: () => close(null) });
-    return el('form', {
+    const form = el('form', {
       onsubmit: async (event) => {
         event.preventDefault();
         clearErrors();
@@ -297,8 +308,10 @@ function passwordDialog({ title, text, action, repeat, submit }) {
         } catch (problem) {
           ok.disabled = cancel.disabled = false;
           ok.textContent = action;
+          // Escape may have taken the dialog away while it was working.
+          if (!form.isConnected || !$('dialog').open) toast(String(problem), 6000);
           // When restoring, what can go wrong is the password or the file it opens.
-          if (repeat) otherError.textContent = String(problem);
+          else if (repeat) otherError.textContent = String(problem);
           else fail(first, firstError, String(problem));
         }
       },
@@ -309,6 +322,7 @@ function passwordDialog({ title, text, action, repeat, submit }) {
       repeat ? field('Repeat the backup password', second, match, secondError) : null,
       otherError,
       el('div', { class: 'actions' }, cancel, ok));
+    return form;
   });
 }
 
@@ -428,10 +442,11 @@ function row(label, valueNode, ...actions) {
 }
 
 async function copy(id, field, what, index = 0) {
-  const seconds = await call('copy_field', { id, field, index });
-  if (seconds) {
-    startCountdown(what, seconds);
-    toast(`${what} copied. The clipboard is cleared in ${seconds} seconds.`, 3200, true);
+  const name = state.entries.find((e) => e.id === id)?.name ?? '';
+  const copied = await call('copy_field', { id, field, index });
+  if (copied.seconds) {
+    startCountdown(copied, what, name);
+    toast(`${what} copied. The clipboard is cleared in ${copied.seconds} seconds.`, 3200, true);
   } else {
     // This value replaced any secret on the clipboard.
     stopCountdown();
@@ -439,13 +454,16 @@ async function copy(id, field, what, index = 0) {
   }
 }
 
-/** Ctrl+C and Ctrl+B for the entry on screen. */
-function copyByKey(field) {
+/** Ctrl+C and Ctrl+B: the list row the keyboard is on, otherwise the entry on screen. */
+async function copyByKey(field, focused) {
+  const row = focused.closest('#list li')?.querySelector('button[data-id]')?.dataset.id;
+  if (row && row !== state.selected) await select(row);
   const entry = state.entries.find((e) => e.id === state.selected);
-  if (!entry) return;
+  if (!entry) return toast('Choose an entry first.');
   const target = copyTargets(entry).find((t) => t.field === field);
-  if (target) copy(entry.id, field, target.what);
-  else toast(`This entry has no ${field === 'secret' ? AREAS[entry.kind].secretLabel.toLowerCase() : AREAS[entry.kind].usernameWord.toLowerCase()}.`);
+  if (target) return copy(entry.id, field, target.what);
+  const area = AREAS[entry.kind];
+  toast(`This entry has no ${(field === 'secret' ? area.secretLabel : area.usernameWord).toLowerCase()}.`);
 }
 
 function renderDetail() {
@@ -764,38 +782,51 @@ async function refresh() {
   state.entries = await call('list_entries');
   renderBackupStatus();
   renderList();
-  renderDetail();
+  // A restore can finish while an entry is being edited: leave the form alone.
+  if (!state.editing) renderDetail();
 }
 
+// What follows a backup or restore happens inside `submit`: it must, even if the dialog is gone by then.
 async function backUp() {
   if (!state.entries.length) return toast('There is nothing to back up yet.');
-  const saved = await passwordDialog({
+  await passwordDialog({
     title: 'Back up your vault',
     text: 'The backup holds all passwords and secrets, encrypted with a password you choose now. You need it to restore, also on another PC. It cannot be recovered if you forget it.',
     action: 'Choose where to save',
     repeat: true,
-    submit: (password) => invoke('export_backup', { password }),
+    submit: async (password) => {
+      const saved = await invoke('export_backup', { password });
+      if (saved) {
+        localStorage.setItem('lastBackup', String(Date.now()));
+        renderBackupStatus();
+        toast('Backup saved.');
+      }
+      return saved;
+    },
   });
-  if (!saved) return;
-  localStorage.setItem('lastBackup', String(Date.now()));
-  renderBackupStatus();
-  toast('Backup saved.');
 }
 
 async function restore() {
+  const opener = document.activeElement;
+  const editing = Boolean(state.editing);
   if (!(await leaveEditor())) return;
-  renderDetail();
+  if (editing) renderDetail();
   const fileName = await call('pick_backup');
-  if (!fileName) return;
-  const result = await passwordDialog({
+  if (!fileName) {
+    if (opener?.isConnected) opener.focus();
+    return;
+  }
+  await passwordDialog({
     title: 'Restore from backup',
     text: `Enter the password for “${fileName}”. Entries are added to your vault; newer versions replace older ones and nothing is deleted.`,
     action: 'Restore',
-    submit: (password) => invoke('restore_backup', { password }),
+    submit: async (password) => {
+      const result = await invoke('restore_backup', { password });
+      if (!$('app').hidden) await refresh();
+      toast(`Restored: ${result.added} added, ${result.updated} updated, ${result.unchanged} already up to date.`, 6000);
+      return result;
+    },
   });
-  if (!result) return;
-  await refresh();
-  toast(`Restored: ${result.added} added, ${result.updated} updated, ${result.unchanged} already up to date.`, 6000);
 }
 
 async function exportEnv() {
@@ -870,6 +901,9 @@ function showLockScreen() {
   state.selected = null;
   state.editing = null;
   if ($('dialog').open) $('dialog').close();
+  // A copied secret is still on the clipboard: keep saying so, without naming the entry.
+  if (countdown) nameCountdown(`${countdown.what} copied`);
+  $('lock-screen').append($('clipboard'));
   $('list').replaceChildren();
   $('detail').replaceChildren();
   $('search').value = '';
@@ -881,6 +915,7 @@ function showLockScreen() {
 async function showVault() {
   $('lock-screen').hidden = true;
   $('app').hidden = false;
+  document.querySelector('.list-pane').append($('clipboard'));
   $('lock-now').hidden = !state.status.helloEnabled;
   await refresh();
 }
@@ -932,15 +967,20 @@ addEventListener('keydown', (event) => {
     event.preventDefault();
     cancelEdit();
   } else if (event.ctrlKey && !event.altKey && !event.shiftKey && (key === 'c' || key === 'b')) {
-    // Text fields and selected text keep the usual copy.
-    if (state.editing || event.repeat || event.target.closest('input, textarea, select') || String(getSelection())) return;
+    // Text fields keep the usual copy, and so does selected text, except the shown password:
+    // that one must get the protected copy, which is kept out of history and cleared.
+    if (event.target.closest('input, textarea, select')) return;
+    const password = key === 'c' && selectsShownSecret();
+    if (!password && (state.editing || String(getSelection()))) return;
     event.preventDefault();
-    copyByKey(key === 'c' ? 'secret' : 'username');
+    if (!event.repeat) copyByKey(key === 'c' ? 'secret' : 'username', event.target);
   }
 });
 
-// Anything copied the usual way replaces the secret on the clipboard.
-addEventListener('copy', stopCountdown);
+function selectsShownSecret() {
+  const value = $('secret-value');
+  return Boolean(value && !value.classList.contains('masked') && String(getSelection()) && getSelection().containsNode(value, true));
+}
 
 addEventListener('contextmenu', (event) => {
   if (!event.target.closest('input, textarea')) event.preventDefault();
@@ -976,9 +1016,10 @@ async function start() {
   $('settings').addEventListener('click', openSettings);
   $('lock-now').addEventListener('click', lockNow);
   $('unlock').addEventListener('click', unlock);
-  listen('clipboard-cleared', () => {
+  listen('clipboard-ended', ({ payload }) => {
+    if (payload.copy !== countdown?.copy) return;
     stopCountdown();
-    toast('Clipboard cleared.');
+    if (payload.end === 'cleared') toast('Clipboard cleared.');
   });
 
   state.status = await call('status');

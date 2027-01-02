@@ -88,7 +88,7 @@ This runs the tests and writes the installer, portable zip, MSIX and checksums t
 |---|---|
 | `npm run dev` | Runs the app while developing |
 | `npm test` | Tests encryption, storage, backup and export |
-| `npm run e2e` | Drives the built app's window with made-up entries (overwrites your clipboard) |
+| `npm run e2e` | Drives the built app's window with made-up entries (overwrites your clipboard; `python tests/isolated.py node tests/e2e.mjs` leaves it alone) |
 
 To try the app without touching your real vault: `secret-vault.exe --data C:\some\empty\folder`.
 

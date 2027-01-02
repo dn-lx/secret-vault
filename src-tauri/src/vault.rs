@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAGIC: &[u8] = b"KVLT1\n";
 const CURRENT_VERSION: u32 = 1;
-const FILE_NAME: &str = "vault.dat";
+pub const FILE_NAME: &str = "vault.dat";
 /// .NET ticks (100 ns since year 1) at the Unix epoch.
 const TICKS_AT_UNIX_EPOCH: i64 = 621_355_968_000_000_000;
 

@@ -1,7 +1,8 @@
 // End-to-end test: starts the built app on a throwaway data folder and drives its window
 // through the WebView2 debugging protocol. All values are made up.
 // Usage: node tests/e2e.mjs [path\to\secret-vault.exe | --package <app id>] [--screenshots <folder>]
-// Note: the copy test writes a fake value to the clipboard.
+// Note: the copy tests write fake values to the clipboard, and fail if another program changes it
+// meanwhile. `python tests/isolated.py node tests/e2e.mjs` gives them a clipboard of their own.
 
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
@@ -39,19 +40,73 @@ async function screenshot(name) {
 }
 
 const clipboard = () => execFileSync('powershell', ['-NoProfile', '-Command', 'Get-Clipboard -Raw'], { encoding: 'utf8' }).trim();
+// As another program would: the app is not told.
+const copyOutside = (value) => execFileSync('powershell', ['-NoProfile', '-Command', `Set-Clipboard -Value '${value}'`]);
+
+// Real key presses, through the browser's own input handling. `times` above 1 is a held key.
+const KEYS = { b: ['KeyB', 66], c: ['KeyC', 67], f: ['KeyF', 70], ArrowDown: ['ArrowDown', 40], Escape: ['Escape', 27] };
+async function key(name, { ctrl = false, times = 1 } = {}) {
+  const [code, windowsVirtualKeyCode] = KEYS[name];
+  const event = { key: name, code, windowsVirtualKeyCode, modifiers: ctrl ? 2 : 0 };
+  for (let i = 0; i < times; i++) await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', autoRepeat: i > 0, ...event });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
+}
+
+// Records the backend commands the page sends and lets a test answer one itself (__fake).
+// The page takes hold of `invoke` when it loads, so this goes in first and the page is reloaded.
+async function hook() {
+  await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+    const core = window.__TAURI__.core, real = core.invoke;
+    window.__calls = []; window.__fake = {}; window.__ends = [];
+    const invoke = (command, ...rest) => { __calls.push(command); return __fake[command] ? __fake[command](...rest) : real(command, ...rest); };
+    window.__TAURI__.core = { ...core, invoke }; // the original is frozen
+    window.__TAURI__.event.listen('clipboard-ended', (event) => __ends.push(event.payload.end));
+  })()` });
+  await send('Page.reload');
+  await until(`window.__calls?.includes('list_entries') && !document.getElementById('app').hidden`, 'the page reloads');
+}
+
+const copies = () => js(`__calls.filter((c) => c === 'copy_field').length`);
+const pick = (name) => js(`[...document.querySelectorAll('#list button[data-id]')].find((b) => b.textContent.includes(${q(name)})).click()`);
+const focusRow = () => js(`document.querySelector('#list button[aria-current="true"]').focus()`);
+const copied = (what) => until(`document.getElementById('toast').textContent.startsWith(${q(what + ' copied')})`, 'copy message');
+const quiet = () => js(`document.getElementById('toast').textContent = ''`);
+
+/** Presses Ctrl+C and says whether it left the clipboard and the backend alone. */
+async function copiesNothing() {
+  copyOutside('made-up-marker');
+  const before = await copies();
+  await key('c', { ctrl: true });
+  await sleep(300);
+  return (await copies()) === before && clipboard() === 'made-up-marker';
+}
 
 try {
   if (!packageApp && !existsSync(exe)) throw new Error(`Build the app first; not found: ${exe}`);
+  // [setup]
   await start();
   await js(`localStorage.setItem('theme', 'light'); document.documentElement.dataset.theme = 'light'`);
+  await hook();
+  // [end]
 
   check((await text('#list-title')) === 'Passwords', 'starts in the Passwords area');
   check((await text('#count-password')) === '0' && (await text('#count-secret')) === '0', 'a new vault is empty');
   check((await text('#empty-new')) === 'New password' && (await text('#empty-restore')) === 'Restore from backup', 'the empty vault offers a new password and a restore');
 
+  await js(`__fake.pick_backup = async () => null; document.getElementById('empty-restore').focus()`);
+  await click('#empty-restore');
+  await until(`__calls.includes('pick_backup')`, 'the file picker is asked for');
+  await sleep(200);
+  check((await js(`document.activeElement.id`)) === 'empty-restore', 'cancelling the restore leaves the focus on its button');
+  await js(`delete __fake.pick_backup`);
+  check((await copiesNothing()) && (await text('#toast')) === 'Choose an entry first.', 'Ctrl+C with nothing selected copies nothing and says why');
+
+  // [setup]
   await addEntry({ name: 'Example Mail', username: 'demo@example.com', secret: 'fake-Mail-Pass-123!', url: 'https://mail.example.com' });
   await addEntry({ name: 'Online Bank (demo)', username: 'demo', secret: 'fake-Bank-Pass-456!', url: 'https://bank.example.com' });
   await addEntry({ name: 'Streaming', username: 'demo@example.com', secret: 'fake-Stream-789!' });
+  // [end]
   check((await text('#count-password')) === '3', 'three passwords are counted');
 
   await click('#list button');
@@ -79,26 +134,141 @@ try {
   check(clipboard() === 'demo@example.com', 'the list copies the username');
   check(await js(`document.getElementById('clipboard').hidden`), 'copying something else ends the countdown');
 
-  // A key pressed on whatever has the focus, as the keyboard would send it.
-  const ctrl = (key) => js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: ${q(key)}, ctrlKey: true, bubbles: true, cancelable: true }))`);
-  await js(`document.querySelector('#list button[data-id]').focus()`);
-  await ctrl('c');
-  await until(`document.getElementById('toast').textContent.startsWith('Password copied')`, 'copy message');
+  await focusRow();
+  await key('c', { ctrl: true });
+  await copied('Password');
   check(clipboard() === 'fake-Mail-Pass-123!', 'Ctrl+C copies the password of the selected entry');
-  await ctrl('b');
-  await until(`document.getElementById('toast').textContent.startsWith('Username copied')`, 'copy message');
+  await key('b', { ctrl: true });
+  await copied('Username');
   check(clipboard() === 'demo@example.com', 'Ctrl+B copies the username');
-  await js(`document.getElementById('toast').textContent = ''; document.getElementById('search').focus()`);
-  check(await ctrl('c'), 'a text field keeps the usual Ctrl+C');
+  await js(`document.getElementById('search').focus()`);
+  check(await copiesNothing(), 'a text field keeps the usual Ctrl+C');
   await js(`document.activeElement.blur(); getSelection().selectAllChildren(document.querySelector('.detail-header h2'))`);
-  check(await ctrl('c'), 'so does selected text');
+  const beforeSelected = await copies();
+  await key('c', { ctrl: true });
+  await sleep(300);
+  check((await copies()) === beforeSelected && clipboard() === 'Example Mail', 'so does selected text');
   await js(`getSelection().removeAllRanges()`);
-  check((await text('#toast')) === '', 'and neither copies the password');
+
+  // [regression: Ctrl+C takes the entry the keyboard is on]
+  await pick('Example Mail');
+  await quiet();
+  await key('f', { ctrl: true });
+  await type('#search', 'bank');
+  await key('ArrowDown');
+  await key('c', { ctrl: true });
+  await copied('Password');
+  check(clipboard() === 'fake-Bank-Pass-456!', 'after searching and arrow down, Ctrl+C copies the entry under the focus');
+  check((await text('.detail-header h2')) === 'Online Bank (demo)', 'and selects it');
+  check((await text('#clipboard-what')) === 'Password copied · Online Bank (demo)', 'the countdown names the entry');
+  await screenshot('countdown');
+  await type('#search', '');
+  // [end]
+
+  await pick('Example Mail');
+  await type('#search', 'bank');
+  await js(`document.activeElement.blur()`);
+  await quiet();
+  await key('c', { ctrl: true });
+  await copied('Password');
+  check(clipboard() === 'fake-Mail-Pass-123!', 'with no row focused, Ctrl+C copies the entry shown, even if the search hides it');
+  await type('#search', '');
+
+  await focusRow();
+  await js(`window.__held = []; addEventListener('keydown', (e) => { if (e.key === 'c') __held.push(e.defaultPrevented); })`);
+  const beforeHeld = await copies();
+  await key('c', { ctrl: true, times: 4 });
+  await sleep(300);
+  check((await js(`__held.join()`)) === 'true,true,true,true' && (await copies()) === beforeHeld + 1, 'a held Ctrl+C copies once and the repeats do nothing');
+
+  // [regression: the countdown follows the clipboard]
+  await pick('Example Mail');
+  await js(`__ends.length = 0`);
+  await click('#copy-secret');
+  await until(`!document.getElementById('clipboard').hidden`, 'countdown');
+  await click('#copy-secret');
+  await sleep(700);
+  copyOutside('made-up-outside');
+  await until(`document.getElementById('clipboard').hidden`, 'the countdown ends when something else is copied');
+  await sleep(700);
+  check(clipboard() === 'made-up-outside', 'something copied elsewhere ends the countdown and is left alone');
+  check((await js(`__ends.join()`)) === 'replaced', 'one event for the newer copy, none for the one it replaced');
+  // [end]
+
+  await js(`__ends.length = 0`);
+  await click('#copy-secret');
+  console.log('  ..  waiting 30 seconds for the clipboard to be cleared');
+  await sleep(31_000);
+  await until(`document.getElementById('toast').textContent === 'Clipboard cleared.'`, 'cleared');
+  check(clipboard() === '' && (await js(`__ends.join()`)) === 'cleared' && (await js(`document.getElementById('clipboard').hidden`)), 'the clipboard is cleared after 30 seconds, and the countdown says so once');
+  await js(`startCountdown({ copy: -1, seconds: 0 }, 'Password', 'made-up')`);
+  await sleep(600);
+  check((await text('#clipboard-left')) === 'Clearing…' && !(await js(`document.getElementById('clipboard').hidden`)), 'at zero it waits for the app to confirm');
+  await js(`stopCountdown()`);
+
+  await click('#reveal');
+  await until(`document.querySelector('#secret-value').textContent === 'fake-Mail-Pass-123!'`, 'reveal');
+  copyOutside('made-up-marker');
+  await quiet();
+  await js(`document.activeElement.blur(); getSelection().selectAllChildren(document.getElementById('secret-value'))`);
+  await key('c', { ctrl: true });
+  await copied('Password');
+  check(clipboard() === 'fake-Mail-Pass-123!' && !(await js(`document.getElementById('clipboard').hidden`)), 'Ctrl+C on the selected, shown password makes the protected copy');
+  await js(`getSelection().removeAllRanges()`);
+  await click('#reveal');
+
+  await js(`showLockScreen()`);
+  check(await js(`document.getElementById('clipboard').checkVisibility() && document.getElementById('clipboard').closest('#lock-screen') !== null`), 'the countdown stays on the lock screen');
+  check(!(await js(`document.getElementById('lock-screen').outerHTML.includes('Example Mail')`)), 'without the entry name');
+  await screenshot('lock-screen');
+  await js(`showVault()`);
+  check((await copiesNothing()) && (await text('#toast')) === 'Choose an entry first.', 'after unlocking nothing is selected');
+  await pick('Example Mail');
+
+  // [regression: a late close leaves the next dialog alone]
+  await js(`openDialog((close) => { window.__oldClose = close; return document.createElement('div'); }); 0`);
+  await js(`document.getElementById('dialog').close()`);
+  await sleep(300);
+  await js(`openDialog(() => { const p = document.createElement('p'); p.id = 'second'; return p; }); 0`);
+  await js(`__oldClose(true)`);
+  await sleep(300);
+  check(await js(`document.getElementById('dialog').open && Boolean(document.getElementById('second'))`), 'closing a finished dialog does not touch the next');
+  await js(`document.getElementById('dialog').close()`);
+  await sleep(300);
+  // [end]
+
+  // [regression: Escape while working loses nothing]
+  const escapeWhileWorking = async (opener, command) => {
+    await js(`__fake.${command} = () => new Promise((resolve) => { window.__answer = resolve; }); window.__answer = null`);
+    await click(opener);
+    await until(`document.querySelector('#dialog[open] input')`, 'password dialog');
+    await type('#dialog-password', 'made-up-passphrase');
+    if (await exists('#dialog-repeat')) await type('#dialog-repeat', 'made-up-passphrase');
+    await click('#dialog-ok');
+    await until(`window.__answer`, 'working');
+    await key('Escape');
+    await until(`!document.getElementById('dialog').open`, 'Escape closes the dialog');
+    await sleep(300);
+  };
+  await js(`localStorage.removeItem('lastBackup')`);
+  await escapeWhileWorking('#backup', 'export_backup');
+  await js(`__answer('C:/made-up/secret-vault.svbackup')`);
+  await sleep(300);
+  check(Boolean(await js(`localStorage.getItem('lastBackup')`)), 'a backup that finishes after Escape is still recorded');
+  await js(`__fake.pick_backup = async () => 'made-up.svbackup'; window.__lists = __calls.filter((c) => c === 'list_entries').length`);
+  await escapeWhileWorking('#restore', 'restore_backup');
+  await js(`__answer({ added: 1, updated: 0, unchanged: 0 })`);
+  await sleep(500);
+  check(await js(`__calls.filter((c) => c === 'list_entries').length === __lists + 1 && document.getElementById('toast').textContent.startsWith('Restored: 1 added')`), 'a restore that finishes after Escape still refreshes the list');
+  await js(`delete __fake.export_backup; delete __fake.restore_backup; delete __fake.pick_backup; localStorage.removeItem('lastBackup'); renderBackupStatus()`);
+  // [end]
+
   check((await text('.updated time')) === 'Changed today' && await js(`document.querySelector('.updated time').title.length > 8`), 'shows when the entry changed, with the exact time as a tooltip');
   await screenshot('passwords');
 
   await click('#area-secret');
   check((await text('#list-title')) === 'Secrets', 'switches to the Secrets area');
+  check((await copiesNothing()) && (await text('#toast')) === 'Choose an entry first.', 'after switching area there is nothing to copy');
   check((await names()).length === 0, 'passwords do not appear under Secrets');
   await addEntry({ name: 'OpenAI API key', secret: 'sk-test-FAKE-0000000000', url: 'https://api.example.com', notes: 'Made-up key for the demo.' });
   await addEntry({ name: 'Database URL', secret: 'postgres://demo:fake@db.example.com/app' });
@@ -128,6 +298,8 @@ try {
   check((await text('#f-secret-hint')).startsWith('Short password'), 'a short typed password gets a hint');
   await type('#f-secret', '');
   check((await text('#generate')) === 'Generate a password', 'the generator is labelled');
+  await js(`document.getElementById('cancel').focus()`);
+  check(await copiesNothing(), 'Ctrl+C copies nothing while an entry is being edited');
   await click('#generate');
   check((await text('#f-secret-hint')) === '' && (await text('#regenerate')) === 'Generate another', 'a generated password gets no hint');
   const generated = await js(`document.querySelector('#f-secret').value`);
@@ -206,11 +378,14 @@ try {
   await click('#confirm-ok');
   await until(`document.getElementById('count-password').textContent === '2'`, 'delete');
   check(true, 'deletes after confirming');
+  check((await copiesNothing()) && (await text('#toast')) === 'Choose an entry first.', 'after deleting there is nothing to copy');
   check((await text('#backup-status')) === 'Backed up today', 'shows when the last backup was made');
 
   await click('#settings');
   await until(`document.querySelector('#theme')`, 'settings open');
   check((await js(`[...document.querySelectorAll('.shortcuts kbd')].map((k) => k.textContent).join()`)).startsWith('Ctrl+C,Ctrl+B,Ctrl+N'), 'Settings lists the shortcuts');
+  check(await js(`((p) => p.endsWith('data') && !p.startsWith(String.fromCharCode(92, 92, 63)))(document.querySelector('.path').textContent)`), 'Settings shows the data folder');
+  check(await copiesNothing(), 'Ctrl+C copies nothing while a dialog is open');
   await js(`(() => { const t = document.querySelector('#theme'); t.value = 'dark'; t.dispatchEvent(new Event('change')); })()`);
   check((await js(`document.documentElement.dataset.theme`)) === 'dark', 'switches to the dark theme');
 

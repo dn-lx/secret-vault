@@ -277,7 +277,9 @@ input:focus, textarea:focus, select:focus {
 
 .clipboard { padding: 10px 16px 12px; border-top: 1px solid var(--line); font-size: 12.5px; }
 .clipboard p { display: flex; flex-direction: column; margin: 0 0 7px; }
+.clipboard strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .clipboard span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.cover .clipboard { width: 260px; margin-top: 24px; border: 1px solid var(--line); border-radius: 14px; text-align: left; }
 .clipboard progress { display: block; width: 100%; height: 4px; border: 0; appearance: none; }
 .clipboard progress::-webkit-progress-bar { border-radius: 4px; background: var(--line); }
 .clipboard progress::-webkit-progress-value { border-radius: 4px; background: var(--accent); }
