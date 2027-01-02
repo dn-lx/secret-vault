@@ -82,6 +82,6 @@ In `packaging/store/`, 1920×1080. After a build, `node tests/store-screenshots.
 |---|---|
 | Copyright | Leave empty, or your publisher name |
 | Applicable license terms | Leave empty to use the Store's standard terms, or `https://github.com/dn-lx/secret-vault/blob/main/LICENSE` |
-| Website | `https://dn-lx.github.io/secret-vault/` |
+| Website | `https://secret-vault.dnlx.net/` |
 | Support contact | `https://github.com/dn-lx/secret-vault/issues` |
 | Privacy policy | `https://github.com/dn-lx/secret-vault/blob/main/docs/PRIVACY.md` |

@@ -2,7 +2,7 @@
 
 Keep your passwords and API keys on your own PC, encrypted. No account, no server, no network access.
 
-[**Get it from the Microsoft Store**](https://apps.microsoft.com/detail/9NXRHV8DFK1T) · [Setup file](https://github.com/dn-lx/secret-vault/releases/latest) · [Website](https://dn-lx.github.io/secret-vault/) · Windows 10 and 11
+[**Get it from the Microsoft Store**](https://apps.microsoft.com/detail/9NXRHV8DFK1T) · [Setup file](https://github.com/dn-lx/secret-vault/releases/latest) · [Website](https://secret-vault.dnlx.net/) · Windows 10 and 11
 
 ![Passwords area](docs/screenshots/passwords.png)
 
